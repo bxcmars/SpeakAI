@@ -1,0 +1,41 @@
+# Local articles, corpora, models, recordings, databases and caches
+/local/
+
+# Machine-specific environments and settings
+/.venv/
+/venv/
+/.conda/
+.env
+.env.*
+!.env.example
+/.vscode/settings.json
+/.idea/
+
+# Python and web build outputs
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+dist/
+
+# Large weights, recorded audio and database files outside local/
+*.onnx
+*.onnx.data
+*.safetensors
+*.gguf
+*.pt
+*.pth
+*.wav
+*.mp3
+*.m4a
+*.ogg
+*.webm
+*.sqlite
+*.sqlite3
+*.db
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.db-wal
+*.db-shm
