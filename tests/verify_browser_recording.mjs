@@ -1,0 +1,231 @@
+import assert from 'node:assert/strict';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import { closeSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { basename, join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+if (process.argv.length !== 6) {
+  throw new Error('Usage: node tests/verify_browser_recording.mjs <PowerShell.exe> <browser.exe> <first.wav> <retry.wav>');
+}
+
+const [shell, browser, firstFixture, retryFixture] = process.argv.slice(2).map(path => resolve(path));
+const root = process.cwd();
+const run = join(root, 'local', 'cache', 'app', `browser-recording-${Date.now()}`);
+const data = join(run, 'data');
+const database = join(data, 'db', 'speakai.sqlite3');
+for (const [directory, names] of Object.entries({
+  'models/asr/faster-whisper-base.en': ['model.bin', 'config.json', 'tokenizer.json', 'vocabulary.txt'],
+  'models/tts/kokoro': ['kokoro-v1.0.onnx', 'voices-v1.0.bin'],
+})) {
+  mkdirSync(join(data, directory), { recursive: true });
+  for (const name of names) linkSync(join(root, 'local', directory, name), join(data, directory, name));
+}
+
+async function until(check, label, timeout = 15000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const result = await check();
+    if (result) return result;
+    await sleep(100);
+  }
+  throw new Error(`Timed out waiting for ${label}`);
+}
+
+async function freePort() {
+  const listener = createServer();
+  await new Promise((resolve, reject) => listener.once('error', reject).listen(0, '127.0.0.1', resolve));
+  const { port } = listener.address();
+  await new Promise(resolve => listener.close(resolve));
+  return port;
+}
+
+function launch(executable, args, log, env = process.env) {
+  const fd = openSync(join(run, log), 'w');
+  try {
+    const child = spawn(executable, args, { cwd: root, windowsHide: true, stdio: ['ignore', fd, fd], env });
+    child.on('error', error => console.error(error.message));
+    return child;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function stop(child) {
+  if (child?.pid && child.exitCode === null) spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true });
+}
+
+const port = await freePort();
+const base = `http://127.0.0.1:${port}`;
+async function startServer(label) {
+  const child = launch(shell, ['-NoProfile', '-File', join(root, 'scripts/start-local.ps1'), '-Port', String(port)],
+    `${label}.log`, { ...process.env, SPEAKAI_LOCAL_DIR: data, SPEAKAI_DB_PATH: database, PYTHONIOENCODING: 'utf-8' });
+  try {
+    await until(async () => (await fetch(`${base}/api/health`).catch(() => null))?.ok, 'service health');
+    return child;
+  } catch (error) {
+    stop(child);
+    throw error;
+  }
+}
+
+async function browserPage(label, url, audioPath, runSteps) {
+  const profile = join(run, label);
+  const child = launch(browser, [
+    '--headless=new', '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
+    '--disable-component-update', '--mute-audio', '--autoplay-policy=no-user-gesture-required',
+    '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+    '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
+    `--use-file-for-fake-audio-capture=${audioPath}%noloop`, url,
+  ], `${label}.log`);
+  let ws;
+  try {
+    const portFile = join(profile, 'DevToolsActivePort');
+    await until(() => existsSync(portFile), 'browser debugging port');
+    const debugPort = readFileSync(portFile, 'utf8').split(/\r?\n/)[0];
+    const debugApi = `http://127.0.0.1:${debugPort}`;
+    const page = await until(async () => {
+      const targets = await (await fetch(`${debugApi}/json/list`)).json();
+      return targets.find(item => item.type === 'page' && item.url.startsWith(base));
+    }, 'recording page');
+    const browserVersion = (await (await fetch(`${debugApi}/json/version`)).json()).Browser;
+    ws = new WebSocket(page.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => {
+      ws.addEventListener('open', resolve, { once: true });
+      ws.addEventListener('error', reject, { once: true });
+    });
+    let sequence = 0;
+    const evaluate = expression => new Promise((resolve, reject) => {
+      const id = ++sequence;
+      const timer = setTimeout(() => {
+        ws.removeEventListener('message', onMessage);
+        reject(new Error(`Browser did not finish ${label}`));
+      }, 65000);
+      function onMessage(event) {
+        const reply = JSON.parse(event.data);
+        if (reply.id !== id) return;
+        clearTimeout(timer);
+        ws.removeEventListener('message', onMessage);
+        if (reply.error || reply.result?.exceptionDetails) reject(new Error(JSON.stringify(reply)));
+        else resolve(reply.result.result.value);
+      }
+      ws.addEventListener('message', onMessage);
+      ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true,
+        returnByValue: true, userGesture: true } }));
+    });
+    await until(async () => {
+      try {
+        return await evaluate(`document.readyState === 'complete' && Boolean(document.getElementById('article-form'))`);
+      } catch (error) {
+        if (error.message.includes('Execution context was destroyed')) return false;
+        throw error;
+      }
+    }, 'finished page navigation');
+    return { ...(await runSteps(evaluate)), browserVersion };
+  } finally {
+    ws?.close();
+    stop(child);
+  }
+}
+
+const helpers = `
+const node = id => document.getElementById(id);
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const ready = async condition => {
+  for (let i = 0; i < 250; i++) {
+    if (condition()) return;
+    await wait(100);
+  }
+  throw new Error(node('status')?.textContent || 'Page did not become ready');
+};
+const status = text => ready(() => node('status').textContent.includes(text));
+`;
+const pageUrl = `${base}/recording-check/`;
+let server;
+try {
+  server = await startServer('first-start');
+  const first = await browserPage('first-browser', pageUrl, firstFixture, evaluate => evaluate(`(async () => {
+    ${helpers}
+    await ready(() => !node('save-article').disabled && document.readyState === 'complete');
+    node('save-article').click();
+    await status('文章已保存');
+    if (!node('existing-article').value) throw new Error('Saved version missing from article list');
+    node('open-article').click();
+    await status('文章已打开');
+    await node('demo').play();
+    node('record').click();
+    await status('正在录音');
+    if (!node('demo').paused) throw new Error('Demo still playing during recording');
+    await wait(10900);
+    node('pause').click();
+    await status('录音已暂停');
+    await wait(250);
+    node('pause').click();
+    await status('正在录音');
+    await wait(300);
+    node('stop').click();
+    await status('请先试听，再提交');
+    if (new URL(location.href).searchParams.has('first_attempt_id')) throw new Error('Saved before confirmation');
+    await node('preview').play();
+    node('preview').pause();
+    const type = (await fetch(node('preview').src)).headers.get('content-type');
+    node('submit').click();
+    await status('已保存录音和报告');
+    const id = new URL(location.href).searchParams.get('first_attempt_id');
+    const report = await (await fetch('/api/attempts/' + id)).json();
+    return { report, type, url: location.href };
+  })()`));
+  assert.match(first.type, /^audio\//);
+  const finding = first.report.findings.find(item => item.expected === 'aloud');
+  assert.equal(finding?.context?.text, 'read after', first.report.transcript);
+
+  const retry = await browserPage('retry-browser', first.url, retryFixture, evaluate => evaluate(`(async () => {
+    ${helpers}
+    await status('已打开保存的朗读记录');
+    await document.querySelector('audio[aria-label="aloud 相邻录音"]').play();
+    document.querySelector('#first-report button').click();
+    await status('已选重练句');
+    if (!node('demo-sentence').disabled) throw new Error('Retry demo selection was not locked to the target sentence');
+    node('record').click();
+    await status('正在录音');
+    await wait(7500);
+    node('stop').click();
+    await status('请先试听，再提交');
+    const type = (await fetch(node('preview').src)).headers.get('content-type');
+    node('submit').click();
+    await status('已保存录音和报告');
+    const id = new URL(location.href).searchParams.get('first_attempt_id');
+    const reports = await (await fetch('/api/attempts/' + id + '/retries')).json();
+    return { reports, type };
+  })()`));
+  assert.match(retry.type, /^audio\//);
+  assert.equal(retry.reports.length, 1);
+  const [attempt] = retry.reports;
+  assert.equal(attempt.first_attempt_id, first.report.attempt_id);
+  assert.equal(attempt.version_id, first.report.version_id);
+  assert.equal(attempt.sentence_id, finding.sentence_id);
+
+  stop(server);
+  server = await startServer('restart');
+  const reopened = await browserPage('reopened-browser', first.url, retryFixture, evaluate => evaluate(`(async () => {
+    ${helpers}
+    await status('已打开保存的朗读记录');
+    for (const label of ['完整首读', 'aloud 相邻录音', '重练 1 录音']) {
+      const player = document.querySelector('audio[aria-label="' + label + '"]');
+      if (!player) throw new Error('Missing ' + label);
+      await player.play();
+      player.pause();
+    }
+    return { audioCount: document.querySelectorAll('#reports audio').length };
+  })()`));
+  assert.ok(reopened.audioCount >= 3);
+  const result = { commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), base,
+    fixtures: [basename(firstFixture), basename(retryFixture)], first, retry, reopened };
+  const output = join(run, 'acceptance.json');
+  writeFileSync(output, JSON.stringify(result, null, 2));
+  console.log(JSON.stringify({ browser: first.browserVersion, firstMime: first.type, retryMime: retry.type,
+    firstTranscript: first.report.transcript, finding: finding.context, retryTranscript: attempt.transcript,
+    retryComparison: attempt.comparison, reopened, output }, null, 2));
+} finally {
+  stop(server);
+}

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SpeakAI 录音验收</title>
+  <script type="module" src="check.mjs"></script>
+</head>
+<body>
+  <main>
+    <h1>SpeakAI 录音验收</h1>
+    <label>已有文章
+      <select id="existing-article">
+        <option value="">选择已保存文章</option>
+      </select>
+    </label>
+    <button id="open-article" type="button" disabled>打开文章</button>
+    <form id="article-form">
+      <label>文章标题 <input name="title" value="朗读验收" required></label>
+      <p><label>正文<br><textarea name="body" rows="3" cols="60" required>I usually read aloud after class. It helps me notice the words I miss.</textarea></label></p>
+      <button id="save-article" type="submit">保存文章</button>
+    </form>
+    <section id="recording-panel" hidden>
+      <h2 id="target-title">首读</h2>
+      <p id="target-text"></p>
+      <label>单句示范 <select id="demo-sentence" aria-label="示范句子"></select></label>
+      <audio id="demo" controls preload="none" aria-label="示范音"></audio>
+      <p>
+        <button type="button" id="record">开始录音</button>
+        <button type="button" id="pause" disabled>暂停</button>
+        <button type="button" id="stop" disabled>停止</button>
+      </p>
+      <p>停止后先试听，再确认提交。录音最长约两分钟。</p>
+      <audio id="preview" controls preload="none" aria-label="录音试听" hidden></audio>
+      <button type="button" id="submit" disabled>提交录音</button>
+      <button type="button" id="discard" disabled>放弃本次录音</button>
+    </section>
+    <p id="status" role="status"></p>
+    <section id="reports" hidden>
+      <h2>朗读记录</h2>
+      <div id="first-report"></div>
+      <div id="retry-reports"></div>
+    </section>
+  </main>
+</body>
+</html>

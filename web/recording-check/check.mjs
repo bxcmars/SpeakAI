@@ -1,0 +1,308 @@
+import { startRecording, uploadRecording } from './recording.mjs';
+
+const byId = id => document.getElementById(id);
+const form = byId('article-form');
+const existingArticle = byId('existing-article');
+const demoSentence = byId('demo-sentence');
+const demo = byId('demo');
+const preview = byId('preview');
+let article;
+let first;
+let retries = [];
+let target;
+let capture;
+let draft;
+let previewUrl;
+let pending = false;
+
+function say(message) {
+  byId('status').textContent = message;
+}
+
+function updateControls() {
+  const locked = pending || Boolean(capture || draft);
+  for (const input of form.elements) input.disabled = locked;
+  existingArticle.disabled = locked;
+  byId('open-article').disabled = locked || !existingArticle.value;
+  demoSentence.disabled = locked || Boolean(target?.firstAttemptId);
+  for (const button of document.querySelectorAll('#first-report button')) button.disabled = locked;
+  byId('record').disabled = locked || !target;
+  byId('stop').disabled = !capture || capture.state === 'inactive';
+  byId('pause').disabled = byId('stop').disabled;
+  byId('pause').textContent = capture?.state === 'paused' ? '继续' : '暂停';
+  byId('submit').disabled = pending || !draft;
+  byId('discard').disabled = pending || !draft;
+}
+
+async function api(path, options) {
+  const response = await fetch(path, options);
+  const result = await response.json();
+  if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : `请求失败（${response.status}）。`);
+  return result;
+}
+
+function selectTarget(sentenceId) {
+  target = sentenceId
+    ? { firstAttemptId: first.attempt_id, sentenceId }
+    : { articleId: article.article_id, versionId: article.version_id };
+  byId('target-title').textContent = sentenceId ? '按句重练' : '整篇首读';
+  const sentence = article.segments.find(segment => segment.id === sentenceId);
+  byId('target-text').textContent = sentence?.text ?? article.body;
+  if (sentenceId) demoSentence.value = String(sentenceId);
+  changeDemo();
+  updateControls();
+}
+
+function changeDemo() {
+  demo.pause();
+  if (demoSentence.value) {
+    demo.src = `/api/articles/${article.article_id}/versions/${article.version_id}/sentences/${demoSentence.value}/demo`;
+  } else {
+    demo.removeAttribute('src');
+  }
+}
+
+function setArticle(version) {
+  article = version;
+  form.elements.title.value = version.title;
+  form.elements.body.value = version.body;
+  demoSentence.replaceChildren(...version.segments.filter(segment => segment.kind === 'sentence').map(sentence => {
+    const option = document.createElement('option');
+    option.value = sentence.id;
+    option.textContent = sentence.text;
+    return option;
+  }));
+  byId('recording-panel').hidden = false;
+  selectTarget();
+}
+
+function rememberFirst() {
+  const url = new URL(location.href);
+  url.searchParams.set('article_id', article.article_id);
+  url.searchParams.set('version_id', article.version_id);
+  if (first) url.searchParams.set('first_attempt_id', first.attempt_id);
+  else url.searchParams.delete('first_attempt_id');
+  history.replaceState(null, '', url);
+}
+
+function putArticleInList(version) {
+  const value = `${version.article_id}:${version.version_id}`;
+  if ([...existingArticle.options].some(option => option.value === value)) return;
+  const option = document.createElement('option');
+  option.value = value;
+  option.textContent = `${version.title}（第 ${version.version} 版）`;
+  existingArticle.append(option);
+}
+
+function openArticle(version) {
+  first = undefined;
+  retries = [];
+  setArticle(version);
+  putArticleInList(version);
+  existingArticle.value = `${version.article_id}:${version.version_id}`;
+  rememberFirst();
+  showReports();
+  say('文章已打开。可以播放首句示范或开始首读。');
+}
+
+function line(parent, name, text) {
+  const element = document.createElement(name);
+  element.textContent = text;
+  parent.append(element);
+  return element;
+}
+
+function audio(parent, label, path) {
+  const element = document.createElement('audio');
+  element.controls = true;
+  element.preload = 'none';
+  element.src = path;
+  element.setAttribute('aria-label', label);
+  parent.append(element);
+  return element;
+}
+
+function showReports() {
+  const firstReport = byId('first-report');
+  const retryReports = byId('retry-reports');
+  firstReport.replaceChildren();
+  retryReports.replaceChildren();
+  byId('reports').hidden = !first;
+  if (!first) return;
+
+  line(firstReport, 'h3', '首读');
+  line(firstReport, 'p', `转写：${first.transcript}`);
+  audio(firstReport, '完整首读', first.audio_url);
+  for (const finding of first.findings) {
+    const wording = finding.context?.text ? ` · 回放 ${finding.context.text}` : '';
+    line(firstReport, 'p', `疑似漏读 ${finding.expected}${wording}`);
+    if (finding.audio_url) audio(firstReport, `${finding.expected} 相邻录音`, finding.audio_url);
+    const retry = line(firstReport, 'button', `重练 ${finding.expected} 所在句`);
+    retry.type = 'button';
+    retry.addEventListener('click', () => {
+      if (pending || capture || draft) return;
+      selectTarget(finding.sentence_id);
+      say('已选重练句。可以先听示范，再录这一句。');
+      byId('record').focus();
+    });
+  }
+
+  const statuses = { matched: '匹配', suspected_omission: '疑似漏读', unconfirmed: '未确认' };
+  for (const [index, retry] of retries.entries()) {
+    line(retryReports, 'h3', `重练 ${index + 1}`);
+    line(retryReports, 'p', retry.sentence_text);
+    line(retryReports, 'p', `转写：${retry.transcript}`);
+    for (const comparison of retry.comparison) {
+      line(retryReports, 'p', `${comparison.expected}：首读疑似漏读，重练${statuses[comparison.retry_status]}`);
+    }
+    audio(retryReports, `重练 ${index + 1} 录音`, retry.audio_url);
+  }
+  updateControls();
+}
+
+function clearDraft() {
+  draft = undefined;
+  preview.pause();
+  preview.removeAttribute('src');
+  preview.hidden = true;
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = undefined;
+}
+
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (pending || capture || draft) return;
+  const fields = Object.fromEntries(new FormData(form));
+  pending = true;
+  updateControls();
+  try {
+    const version = await api('/api/articles', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fields),
+    });
+    openArticle(version);
+    say('文章已保存。可以播放首句示范或开始首读。');
+  } catch (error) {
+    say(error.message);
+  } finally {
+    pending = false;
+    updateControls();
+  }
+});
+
+existingArticle.addEventListener('change', updateControls);
+byId('open-article').addEventListener('click', async () => {
+  if (pending || capture || draft || !existingArticle.value) return;
+  const [articleId, versionId] = existingArticle.value.split(':');
+  pending = true;
+  updateControls();
+  try {
+    openArticle(await api(`/api/articles/${articleId}?version_id=${versionId}`));
+  } catch (error) {
+    say(error.message);
+  } finally {
+    pending = false;
+    updateControls();
+  }
+});
+
+demoSentence.addEventListener('change', changeDemo);
+byId('record').addEventListener('click', async () => {
+  if (pending || capture || draft || !target) return;
+  pending = true;
+  for (const player of document.querySelectorAll('audio')) player.pause();
+  say('正在等待麦克风授权。');
+  updateControls();
+  try {
+    capture = await startRecording();
+    pending = false;
+    say('正在录音。');
+    updateControls();
+    draft = await capture.finished;
+    previewUrl = URL.createObjectURL(draft);
+    preview.src = previewUrl;
+    preview.hidden = false;
+    say('录音已停止。请先试听，再提交。');
+  } catch (error) {
+    say(error.name === 'NotAllowedError' ? '麦克风未获授权，请允许本机网页使用麦克风后重试。' : error.message);
+  } finally {
+    capture = undefined;
+    pending = false;
+    updateControls();
+  }
+});
+
+byId('pause').addEventListener('click', () => {
+  if (!capture) return;
+  if (capture.state === 'recording') { capture.pause(); say('录音已暂停。'); }
+  else if (capture.state === 'paused') { capture.resume(); say('正在录音。'); }
+  updateControls();
+});
+byId('stop').addEventListener('click', () => {
+  if (!capture) return;
+  capture.stop();
+  updateControls();
+});
+byId('discard').addEventListener('click', () => {
+  clearDraft();
+  say('已放弃本次录音。');
+  updateControls();
+});
+byId('submit').addEventListener('click', async () => {
+  if (pending || !draft) return;
+  pending = true;
+  updateControls();
+  say('正在本机转写。');
+  try {
+    const submitted = await uploadRecording(draft, target);
+    clearDraft();
+    if (target.firstAttemptId) retries.push(submitted);
+    else {
+      first = submitted;
+      retries = [];
+      rememberFirst();
+    }
+    showReports();
+    say('已保存录音和报告。');
+  } catch (error) {
+    say(error.message);
+  } finally {
+    pending = false;
+    updateControls();
+  }
+});
+
+document.addEventListener('play', event => {
+  if ((capture || (pending && !draft)) && event.target instanceof HTMLAudioElement) event.target.pause();
+}, true);
+window.addEventListener('pagehide', event => {
+  capture?.close();
+  if (!event.persisted && previewUrl) URL.revokeObjectURL(previewUrl);
+});
+
+const url = new URL(location.href);
+const savedId = url.searchParams.get('first_attempt_id');
+pending = true;
+updateControls();
+try {
+  for (const saved of await api('/api/articles')) putArticleInList(saved);
+  if (savedId) {
+    const firstUrl = `/api/attempts/${encodeURIComponent(savedId)}`;
+    first = await api(firstUrl);
+    retries = await api(`${firstUrl}/retries`);
+    const version = await api(`/api/articles/${first.article_id}?version_id=${first.version_id}`);
+    setArticle(version);
+    putArticleInList(version);
+    existingArticle.value = `${version.article_id}:${version.version_id}`;
+    showReports();
+    say('已打开保存的朗读记录。');
+  } else if (url.searchParams.has('article_id') && url.searchParams.has('version_id')) {
+    const articleId = encodeURIComponent(url.searchParams.get('article_id'));
+    const versionId = encodeURIComponent(url.searchParams.get('version_id'));
+    openArticle(await api(`/api/articles/${articleId}?version_id=${versionId}`));
+  }
+} catch (error) {
+  say(error.message);
+} finally {
+  pending = false;
+  updateControls();
+}

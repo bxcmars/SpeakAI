@@ -9,6 +9,7 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile as FormUpload
@@ -105,6 +106,8 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         yield
 
     api = FastAPI(title="SpeakAI", lifespan=lifespan, docs_url=None, redoc_url=None)
+    web_directory = Path(__file__).resolve().parents[1] / "web" / "recording-check"
+    api.mount("/recording-check", StaticFiles(directory=web_directory, html=True), name="recording-check")
 
     @api.get("/api/health")
     def health() -> dict:

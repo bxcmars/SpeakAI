@@ -115,3 +115,22 @@ Start-Process "http://127.0.0.1:8765$($retry.audio_url)"
 ```
 
 `matched` 表示重练转写和原词匹配，`suspected_omission` 表示仍疑似漏读，`unconfirmed` 表示转写差异使该词无法确认。首读范围是整篇，重练只评所选句子。重启服务后执行 `Invoke-RestMethod $retryUrl` 可重新找到每条重练的记录和回放地址。提交新录音时仍用同一个首读地址。
+
+## 浏览器录音验收
+
+在 PowerShell 激活已有 `SpeakAI` 环境并运行 `.\scripts\start-local.ps1`。用 Edge 或 Chrome 打开 `http://127.0.0.1:8765/recording-check/`。这里提供浏览器录音的验收控件，正式界面按用户模板设计。
+
+1. 保存页面预填的两句短文，或从「已有文章」打开一篇同样的短文。播放第一句示范，再点击「开始录音」。浏览器首次提示时允许麦克风。
+2. 首读时第一句故意漏掉 `aloud`，第二句照读。点击「停止」后先试听，再点击「提交录音」。如果转写把目标词标为疑似漏读，可以直接播放该词的相邻原音。
+3. 点击「重练 aloud 所在句」，只读第一句并补读 `aloud`。试听后提交。确认页面分别列出原首读、单句重练和 `aloud` 的识别状态。
+4. 保留提交后的网页地址。重启本机服务后刷新该地址，首读、漏词片段和重练录音应仍能分别播放。
+
+录音开始时会暂停页面播放器。停止录音后，预览留在当前浏览器，按「提交录音」才保存到本机服务。麦克风授权失败时检查浏览器地址栏的站点权限。已保存后仍可用原地址查询，保留两轮各自的文章范围。
+
+自动验收使用 Chromium 的文件模拟麦克风。激活 `SpeakAI` 后，将下面两个 WAV 路径换成项目中用于首读和重练的样本，再运行。结果记录在本机 `local/cache/app/browser-recording-*` 下。[Chromium 模拟录音参数](https://chromium.googlesource.com/chromium/src.git/+/refs/heads/main/media/base/media_switches.cc)
+
+```powershell
+$shell = (Get-Process -Id $PID).Path
+$browser = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
+node tests/verify_browser_recording.mjs $shell $browser 'D:/path/to/first-reading.wav' 'D:/path/to/retry.wav'
+```
