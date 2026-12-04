@@ -1,21 +1,28 @@
 """Local HTTP interface for the SpeakAI article library and speech tools."""
 
 from contextlib import asynccontextmanager
+import json
 import logging
 import os
 from pathlib import Path, PureWindowsPath
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, field_validator
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile as FormUpload
+from starlette.formparsers import MultiPartException, MultiPartParser
 
+from .asr import MAX_BYTES, AsrUnavailable, RecordingError, clip_recording
 from .demo import DemoAudio, DemoUnavailable
+from .reading import ReadingAttempts
 from .storage import ArticleStore
 
 
 _DEFAULT_LOCAL_DIR = Path(__file__).resolve().parents[1] / "local"
 _LOGGER = logging.getLogger(__name__)
+_MAX_ATTEMPT_BODY = MAX_BYTES + 64 * 1024
 
 
 class ArticleInput(BaseModel):
@@ -37,8 +44,53 @@ def _article_store(request: Request) -> ArticleStore:
 Store = Annotated[ArticleStore, Depends(_article_store)]
 
 
+class _OversizedUpload(MultiPartException):
+    pass
+
+
+@asynccontextmanager
+async def _attempt_form(request: Request):
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type != "multipart/form-data":
+        raise HTTPException(415, "请用 multipart/form-data 提交录音。")
+    too_large = "录音超过 25 MiB，请缩短录音后再提交。"
+    if int(request.headers.get("content-length", "0")) > _MAX_ATTEMPT_BODY:
+        raise HTTPException(413, too_large)
+
+    async def bounded_stream():
+        total = 0
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > _MAX_ATTEMPT_BODY:
+                raise _OversizedUpload(too_large)
+            yield chunk
+
+    try:
+        form = await MultiPartParser(request.headers, bounded_stream(), max_files=1,
+                                     max_fields=2, max_part_size=128).parse()
+    except _OversizedUpload as error:
+        raise HTTPException(413, too_large) from error
+    except MultiPartException as error:
+        raise HTTPException(422, "请提交文章 ID、版本 ID 和一个录音文件。") from error
+    try:
+        try:
+            article_id = int(form["article_id"])
+            version_id = int(form["version_id"])
+            file = form["file"]
+        except (KeyError, TypeError, ValueError) as error:
+            raise HTTPException(422, "请提交有效的文章 ID、版本 ID 和录音文件。") from error
+        if not isinstance(file, FormUpload):
+            raise HTTPException(422, "请提交录音文件。")
+        if file.size is not None and file.size > MAX_BYTES:
+            raise HTTPException(413, too_large)
+        yield article_id, version_id, file
+    finally:
+        await form.close()
+
+
 def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DIR) -> FastAPI:
     demo_audio = DemoAudio(local_directory / "models/tts/kokoro", local_directory / "audio/demo")
+    attempts = ReadingAttempts(local_directory)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -107,6 +159,51 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             _LOGGER.exception("Could not synthesize demo for sentence %s", sentence_id)
             raise HTTPException(500, "生成示范音失败。请查看本机服务日志后重试。") from error
         return FileResponse(wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+    @api.post("/api/attempts", status_code=201)
+    async def create_attempt(request: Request, store: Store) -> dict:
+        async with _attempt_form(request) as (article_id, version_id, file):
+            version = await run_in_threadpool(get_article, article_id, store, version_id)
+            try:
+                return await run_in_threadpool(attempts.create, store, version, file.file)
+            except RecordingError as error:
+                raise HTTPException(422, str(error)) from error
+            except AsrUnavailable as error:
+                raise HTTPException(503, str(error)) from error
+            except ImportError as error:
+                _LOGGER.exception("Could not load local ASR dependencies")
+                raise HTTPException(503, "转写依赖无法加载。请在 SpeakAI 环境检查服务日志。") from error
+            except Exception as error:
+                _LOGGER.exception("Could not save first reading for article %s version %s", article_id, version_id)
+                raise HTTPException(500, "处理录音失败。请查看本机服务日志后重试。") from error
+
+    @api.get("/api/attempts/{attempt_id}")
+    def get_attempt(attempt_id: str, store: Store) -> dict:
+        report = store.get_attempt(attempt_id)
+        if report is None:
+            raise HTTPException(404, "找不到这次朗读。")
+        return json.loads(report)
+
+    @api.get("/api/attempts/{attempt_id}/audio")
+    def attempt_audio(attempt_id: str, store: Store) -> FileResponse:
+        get_attempt(attempt_id, store)
+        path = attempts.audio_path(attempt_id)
+        if not path.is_file():
+            raise HTTPException(404, "本机录音文件已移走。")
+        return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+    @api.get("/api/attempts/{attempt_id}/findings/{finding_id}/audio")
+    def finding_audio(attempt_id: str, finding_id: int, store: Store) -> Response:
+        report = get_attempt(attempt_id, store)
+        finding = next((item for item in report["findings"] if item["id"] == finding_id), None)
+        if finding is None or finding["context"] is None:
+            raise HTTPException(404, "这条提示没有可回放的相邻录音。")
+        path = attempts.audio_path(attempt_id)
+        if not path.is_file():
+            raise HTTPException(404, "本机录音文件已移走。")
+        context = finding["context"]
+        clip = clip_recording(path, context["start_seconds"], context["end_seconds"])
+        return Response(clip, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
     return api
 

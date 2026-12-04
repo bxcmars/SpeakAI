@@ -68,13 +68,13 @@ def create_wav_test_app():
 
 
 @contextmanager
-def running_server(database, *, local_directory=None, test_wave=False):
+def running_server(database, *, local_directory=None, factory=None):
     environment = dict(os.environ, SPEAKAI_DB_PATH=str(database), PYTHONIOENCODING="utf-8")
     if local_directory is not None:
         environment["SPEAKAI_LOCAL_DIR"] = str(local_directory)
     application = ["server.main:app"]
-    if test_wave:
-        application = ["--app-dir", "tests", "--factory", "test_article_api:create_wav_test_app"]
+    if factory:
+        application = ["--app-dir", "tests", "--factory", factory]
     process = subprocess.Popen(
         [sys.executable, "-B", "-m", "uvicorn", *application, "--host", "127.0.0.1", "--port", "0"],
         cwd=ROOT, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -204,7 +204,7 @@ class ArticleApiTests(unittest.TestCase):
         model.mkdir(parents=True)
         for filename in ("kokoro-v1.0.onnx", "voices-v1.0.bin"):
             (model / filename).write_bytes(b"fixture")
-        with running_server(self.database, local_directory=local, test_wave=True) as port:
+        with running_server(self.database, local_directory=local, factory="test_article_api:create_wav_test_app") as port:
             _, original = request(port, "POST", "/api/articles", {"title": "Reading", "body": SAMPLE})
             parent = f"/api/articles/{original['article_id']}"
             _, edit = request(

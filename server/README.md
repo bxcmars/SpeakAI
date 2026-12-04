@@ -68,3 +68,29 @@ Start-Process $demo
 浏览器应显示音频播放器。按播放，核听 `I usually read aloud after class.` 是否读全以及 `aloud` 是否清楚。刷新页面或重启服务后可打开同一地址。编辑文章会生成新版本，旧地址仍对应旧句。遇到 `503` 时检查服务提示的模型位置和 `SpeakAI` 环境，遇到 `500` 时查看启动窗口的日志。
 
 运行 `python -B -m unittest discover -s tests` 可验证文章库、音频接口、版本归属和缓存。
+
+## 上传首读并回听疑似漏词
+
+在已准备的 `SpeakAI` 环境启动服务。转写读取 `local/models/asr/faster-whisper-base.en/` 下已有的 `model.bin`、`config.json`、`tokenizer.json` 和 `vocabulary.txt`。首读支持 WAV、M4A、WebM、Ogg 单音轨录音，每份最多 120 秒、25 MiB。
+
+在 Windows「录音机」读两句话。测试漏读时只略过第一句的 `aloud`，第二句照读。先在录音机回听，确认 `read after` 和第二句完整，再保存录音。已有 R02 时可复用它。
+
+```powershell
+$api = 'http://127.0.0.1:8765/api'
+$text = 'I usually read aloud after class. It helps me notice the words I miss.'
+$reading = Invoke-RestMethod "$api/articles" -Method Post -ContentType 'application/json; charset=utf-8' -Body (@{title='First reading'; body=$text} | ConvertTo-Json)
+$recording = 'D:/Homework/SpeakAI/local/audio/asr/input/R02.m4a'
+$answer = curl.exe --fail-with-body -sS -F "article_id=$($reading.article_id)" -F "version_id=$($reading.version_id)" -F "file=@$recording" "$api/attempts"
+if ($LASTEXITCODE -eq 0) { $attempt = $answer | ConvertFrom-Json } else { $answer }
+```
+
+将 `$recording` 换成你的录音路径。提交成功后，下面的命令显示实际转写和疑似漏词，并打开对应原录音片段。
+
+```powershell
+$attempt.transcript
+$aloud = $attempt.findings | Where-Object expected -eq 'aloud' | Select-Object -First 1
+$aloud.context
+if ($aloud.audio_url) { Start-Process "http://127.0.0.1:8765$($aloud.audio_url)" }
+```
+
+R02 的 `aloud` 应标记为疑似漏读，回放应包含 `read after`。如果提示缺少音频或模型，先检查录音能否播放、`SpeakAI` 环境是否激活，以及响应里的文件路径。遇到转写差异时，用 `$attempt.audio_url` 播完整录音，按同一音频的秒数判断。报告记录文本对齐和回听依据。重启后，用 `$attempt.attempt_id` 查询 `GET /api/attempts/{id}`，原始录音和用于回放的 PCM 都保存在 `local/audio/attempts/`。

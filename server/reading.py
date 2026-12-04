@@ -1,0 +1,141 @@
+"""Save one whole-article reading and build its omission replay evidence."""
+
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import BinaryIO
+from uuid import uuid4
+
+from .asr import LocalAsr, RecordingError, TOKEN, Word, normalize_token, save_recording
+from .storage import ArticleStore
+
+_TAIL_SECONDS = 0.30
+_NEXT_SENTENCE_GUARD = 0.10
+_MAX_PAUSE_PADDING = 0.50
+
+
+@dataclass(frozen=True)
+class ReferenceWord:
+    word_id: int
+    sentence_id: int
+    text: str
+    start: int
+    end: int
+
+
+def _reference(version: dict) -> list[ReferenceWord]:
+    words = []
+    sentence_id = None
+    for segment in version["segments"]:
+        if segment["kind"] == "sentence":
+            sentence_id = segment["id"]
+        elif segment["kind"] == "word":
+            for token in TOKEN.finditer(segment["text"]):
+                words.append(ReferenceWord(segment["id"], sentence_id, token[0],
+                                           segment["start"] + token.start(), segment["start"] + token.end()))
+    return words
+
+
+def _align(reference: list[ReferenceWord], spoken: tuple[Word, ...]) -> tuple[dict[int, Word], list[int]]:
+    target = [normalize_token(word.text) for word in reference]
+    costs = [list(range(len(spoken) + 1))]
+    for i, expected in enumerate(target, start=1):
+        previous = costs[-1]
+        row = [i]
+        for j, word in enumerate(spoken, start=1):
+            row.append(min(previous[j] + 1, row[-1] + 1, previous[j - 1] + (expected != word.text)))
+        costs.append(row)
+
+    matched = {}
+    omitted = []
+    i, j = len(target), len(spoken)
+    while i or j:
+        if i and j and costs[i][j] == costs[i - 1][j - 1] + (target[i - 1] != spoken[j - 1].text):
+            if target[i - 1] == spoken[j - 1].text:
+                matched[i - 1] = spoken[j - 1]
+            i, j = i - 1, j - 1
+        elif i and costs[i][j] == costs[i - 1][j] + 1:
+            omitted.append(i - 1)
+            i -= 1
+        else:
+            j -= 1
+    return matched, omitted[::-1]
+
+
+def _context(index: int, reference: list[ReferenceWord], matched: dict[int, Word], duration: float) -> dict | None:
+    sentence_id = reference[index].sentence_id
+    timed = [(position, word) for position, word in sorted(matched.items()) if word.has_interval(duration)]
+    left = [word for position, word in timed if position < index and reference[position].sentence_id == sentence_id]
+    right = [word for position, word in timed if position > index and reference[position].sentence_id == sentence_id]
+    anchors = left[-1:] + right[:1]
+    if not anchors:
+        # A whole skipped sentence still has context in the preceding and following speech.
+        before = next((word for position, word in reversed(timed) if position < index), None)
+        after = next((word for position, word in timed if position > index), None)
+        anchors = [word for word in (before, after) if word is not None]
+    if not anchors or (len(anchors) == 2 and not (anchors[0].start < anchors[1].start and anchors[0].end <= anchors[1].end)):
+        return None
+
+    end = anchors[-1].end + _TAIL_SECONDS
+    if len(right) >= 2 and right[1].start >= right[0].start:
+        end = max(end, right[1].end + _TAIL_SECONDS)
+    next_sentence = next((word.start for position, word in timed
+                          if position > index and reference[position].sentence_id != sentence_id), None)
+    if next_sentence is not None and next_sentence >= anchors[-1].end:
+        boundary = max(anchors[-1].end, next_sentence - _NEXT_SENTENCE_GUARD)
+        if 0 < len(right) <= 2 and boundary <= end + _MAX_PAUSE_PADDING:
+            end = boundary
+        else:
+            end = min(end, boundary)
+    return {"start_seconds": anchors[0].start, "end_seconds": round(min(duration, end), 6),
+            "text": " ".join(word.text for word in anchors)}
+
+
+class ReadingAttempts:
+    def __init__(self, local: Path):
+        self._directory = local / "audio" / "attempts"
+        self._asr = LocalAsr(local / "models" / "asr" / "faster-whisper-base.en")
+
+    def audio_path(self, attempt_id: str) -> Path:
+        return self._directory / attempt_id / "reading.wav"
+
+    def create(self, store: ArticleStore, version: dict, recording: BinaryIO) -> dict:
+        reference = _reference(version)
+        if not reference or len(reference) > 500:
+            raise RecordingError("首读需要包含 1 到 500 个英文词或数字。")
+        self._directory.mkdir(parents=True, exist_ok=True)
+        attempt_id = uuid4().hex
+        url = f"/api/attempts/{attempt_id}"
+        with TemporaryDirectory(prefix=".pending-", dir=self._directory) as directory:
+            staging = Path(directory)
+            duration = save_recording(recording, staging)
+            result = self._asr.transcribe(staging / "reading.wav")
+            matched, omitted = _align(reference, result.words)
+            findings = []
+            for index in omitted:
+                word = reference[index]
+                finding_id = len(findings) + 1
+                context = _context(index, reference, matched, duration)
+                findings.append({
+                    "id": finding_id, "kind": "suspected_omission", "basis": "asr_alignment",
+                    "expected": word.text, "word_id": word.word_id, "sentence_id": word.sentence_id,
+                    "start_offset": word.start, "end_offset": word.end, "context": context,
+                    "audio_url": f"{url}/findings/{finding_id}/audio" if context else None,
+                })
+            report = {
+                "attempt_id": attempt_id, "article_id": version["article_id"], "version_id": version["version_id"],
+                "scope": "article", "mode": "independent", "created_at": datetime.now(timezone.utc).isoformat(),
+                "duration_seconds": duration, "asr": result.engine, "assessment_version": 1,
+                "transcript": result.text, "recognized_words": [asdict(word) for word in result.words],
+                "audio_url": f"{url}/audio", "findings": findings,
+            }
+            payload = json.dumps(report, ensure_ascii=False, allow_nan=False)
+            saved = staging.rename(self._directory / attempt_id)
+            try:
+                store.save_attempt(attempt_id, version["version_id"], payload)
+            except BaseException:
+                saved.rename(staging)
+                raise
+            return report

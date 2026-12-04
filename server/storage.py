@@ -34,6 +34,14 @@ PRAGMA user_version = 1;
 COMMIT;
 """
 
+_ATTEMPTS = """
+CREATE TABLE IF NOT EXISTS attempts (
+    id TEXT PRIMARY KEY,
+    version_id INTEGER NOT NULL REFERENCES article_versions(id),
+    report TEXT NOT NULL
+);
+"""
+
 
 def _article_text(title: str, body: str) -> tuple[str, str]:
     title = title.strip()
@@ -55,6 +63,8 @@ class ArticleStore:
                 db.executescript(_SCHEMA)
             elif version != 1:
                 raise RuntimeError(f"Unsupported article database schema version: {version}")
+            # The new table is additive. Existing clients can still open the article tables.
+            db.execute(_ATTEMPTS)
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=10)
@@ -109,6 +119,16 @@ class ArticleStore:
                 """
             )
             return [dict(row) for row in rows]
+
+    def save_attempt(self, attempt_id: str, version_id: int, report: str) -> None:
+        with closing(self._connect()) as db, db:
+            db.execute("INSERT INTO attempts (id, version_id, report) VALUES (?, ?, ?)",
+                       (attempt_id, version_id, report))
+
+    def get_attempt(self, attempt_id: str) -> str | None:
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT report FROM attempts WHERE id = ?", (attempt_id,)).fetchone()
+            return row["report"] if row else None
 
     def _insert_version(
         self, db: sqlite3.Connection, article_id: int, version: int, title: str, body: str,
