@@ -147,6 +147,7 @@ try {
   const first = await browserPage('first-browser', pageUrl, firstFixture, evaluate => evaluate(`(async () => {
     ${helpers}
     await ready(() => !node('save-article').disabled && document.readyState === 'complete');
+    node('article-form').elements.body.value = 'I usually read aloud after class, It helps me notice the words I miss.';
     node('save-article').click();
     await status('文章已保存');
     if (!node('existing-article').value) throw new Error('Saved version missing from article list');
@@ -183,9 +184,15 @@ try {
     ${helpers}
     await status('已打开保存的朗读记录');
     await document.querySelector('audio[aria-label="aloud 相邻录音"]').play();
+    node('retry-sentence').selectedIndex = 1;
+    node('choose-retry').click();
+    await status('已选重读句');
+    if (node('target-text').textContent !== 'It helps me notice the words I miss.') throw new Error('Manual retry did not change to the second segment');
     document.querySelector('#first-report button').click();
-    await status('已选重练句');
+    await status('已选重读句');
+    if (node('target-text').textContent !== 'I usually read aloud after class,') throw new Error('Finding retry target was not the full comma-delimited clause');
     if (!node('demo-sentence').disabled) throw new Error('Retry demo selection was not locked to the target sentence');
+    if (!node('demo').getAttribute('src').endsWith('/retry-segments/0/demo')) throw new Error('Retry demo does not use the selected punctuation scope');
     node('record').click();
     await status('正在录音');
     await wait(7500);
@@ -204,6 +211,8 @@ try {
   assert.equal(attempt.first_attempt_id, first.report.attempt_id);
   assert.equal(attempt.version_id, first.report.version_id);
   assert.equal(attempt.sentence_id, finding.sentence_id);
+  assert.equal(attempt.retry_segment_id, 0);
+  assert.equal(attempt.sentence_text, 'I usually read aloud after class,');
 
   stop(server);
   server = await startServer('restart');

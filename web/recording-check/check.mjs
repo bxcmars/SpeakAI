@@ -4,6 +4,7 @@ const byId = id => document.getElementById(id);
 const form = byId('article-form');
 const existingArticle = byId('existing-article');
 const demoSentence = byId('demo-sentence');
+const retrySentence = byId('retry-sentence');
 const demo = byId('demo');
 const preview = byId('preview');
 let article;
@@ -25,6 +26,8 @@ function updateControls() {
   existingArticle.disabled = locked;
   byId('open-article').disabled = locked || !existingArticle.value;
   demoSentence.disabled = locked || Boolean(target?.firstAttemptId);
+  retrySentence.disabled = locked;
+  byId('choose-retry').disabled = locked || !first || !retrySentence.value;
   for (const button of document.querySelectorAll('#first-report button')) button.disabled = locked;
   byId('record').disabled = locked || !target;
   byId('stop').disabled = !capture || capture.state === 'inactive';
@@ -41,14 +44,16 @@ async function api(path, options) {
   return result;
 }
 
-function selectTarget(sentenceId) {
-  target = sentenceId
-    ? { firstAttemptId: first.attempt_id, sentenceId }
+function selectTarget(segment) {
+  target = segment
+    ? { firstAttemptId: first.attempt_id, retrySegmentId: segment.id }
     : { articleId: article.article_id, versionId: article.version_id };
-  byId('target-title').textContent = sentenceId ? '按句重练' : '整篇首读';
-  const sentence = article.segments.find(segment => segment.id === sentenceId);
-  byId('target-text').textContent = sentence?.text ?? article.body;
-  if (sentenceId) demoSentence.value = String(sentenceId);
+  byId('target-title').textContent = segment ? '重读目标句子' : '整篇首读';
+  byId('target-text').textContent = segment?.text ?? article.body;
+  if (segment) {
+    demoSentence.value = String(segment.id);
+    retrySentence.value = String(segment.id);
+  }
   changeDemo();
   updateControls();
 }
@@ -56,7 +61,7 @@ function selectTarget(sentenceId) {
 function changeDemo() {
   demo.pause();
   if (demoSentence.value) {
-    demo.src = `/api/articles/${article.article_id}/versions/${article.version_id}/sentences/${demoSentence.value}/demo`;
+    demo.src = `/api/articles/${article.article_id}/versions/${article.version_id}/retry-segments/${demoSentence.value}/demo`;
   } else {
     demo.removeAttribute('src');
   }
@@ -66,12 +71,9 @@ function setArticle(version) {
   article = version;
   form.elements.title.value = version.title;
   form.elements.body.value = version.body;
-  demoSentence.replaceChildren(...version.segments.filter(segment => segment.kind === 'sentence').map(sentence => {
-    const option = document.createElement('option');
-    option.value = sentence.id;
-    option.textContent = sentence.text;
-    return option;
-  }));
+  for (const select of [demoSentence, retrySentence]) {
+    select.replaceChildren(...version.retry_segments.map(segment => new Option(segment.text, segment.id)));
+  }
   byId('recording-panel').hidden = false;
   selectTarget();
 }
@@ -122,6 +124,13 @@ function audio(parent, label, path) {
   return element;
 }
 
+function prepareRetry(segment) {
+  if (pending || capture || draft || !segment) return;
+  selectTarget(segment);
+  say('已选重读句。可以先听示范，再读完整句段。');
+  byId('record').focus();
+}
+
 function showReports() {
   const firstReport = byId('first-report');
   const retryReports = byId('retry-reports');
@@ -133,18 +142,18 @@ function showReports() {
   line(firstReport, 'h3', '首读');
   line(firstReport, 'p', `转写：${first.transcript}`);
   audio(firstReport, '完整首读', first.audio_url);
+  if (first.findings.length === 0) line(firstReport, 'p', '未标出疑似漏读。可在上方直接选择要重读的句子。');
   for (const finding of first.findings) {
     const wording = finding.context?.text ? ` · 回放 ${finding.context.text}` : '';
     line(firstReport, 'p', `疑似漏读 ${finding.expected}${wording}`);
     if (finding.audio_url) audio(firstReport, `${finding.expected} 相邻录音`, finding.audio_url);
-    const retry = line(firstReport, 'button', `重练 ${finding.expected} 所在句`);
-    retry.type = 'button';
-    retry.addEventListener('click', () => {
-      if (pending || capture || draft) return;
-      selectTarget(finding.sentence_id);
-      say('已选重练句。可以先听示范，再录这一句。');
-      byId('record').focus();
-    });
+    const segment = article.retry_segments.find(item => item.start <= finding.start_offset && finding.end_offset <= item.end);
+    if (segment) {
+      const retry = line(firstReport, 'button', '重读所在句');
+      retry.type = 'button';
+      retry.setAttribute('aria-label', `重读完整句段 ${segment.text}`);
+      retry.addEventListener('click', () => prepareRetry(segment));
+    }
   }
 
   const statuses = { matched: '匹配', suspected_omission: '疑似漏读', unconfirmed: '未确认' };
@@ -156,6 +165,11 @@ function showReports() {
       line(retryReports, 'p', `${comparison.expected}：首读疑似漏读，重练${statuses[comparison.retry_status]}`);
     }
     audio(retryReports, `重练 ${index + 1} 录音`, retry.audio_url);
+    for (const finding of retry.findings) {
+      const context = finding.context?.text ? ` · 回放 ${finding.context.text}` : '';
+      line(retryReports, 'p', `重读疑似漏读 ${finding.expected}${context}`);
+      if (finding.audio_url) audio(retryReports, `重读 ${finding.expected} 相邻录音`, finding.audio_url);
+    }
   }
   updateControls();
 }
@@ -206,6 +220,11 @@ byId('open-article').addEventListener('click', async () => {
 });
 
 demoSentence.addEventListener('change', changeDemo);
+retrySentence.addEventListener('change', updateControls);
+byId('choose-retry').addEventListener('click', () => {
+  if (!retrySentence.value) return;
+  prepareRetry(article.retry_segments.find(segment => String(segment.id) === retrySentence.value));
+});
 byId('record').addEventListener('click', async () => {
   if (pending || capture || draft || !target) return;
   pending = true;

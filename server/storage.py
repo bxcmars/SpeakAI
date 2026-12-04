@@ -5,7 +5,7 @@ from hashlib import sha256
 from pathlib import Path
 import sqlite3
 
-from .text import article_segments
+from .text import article_segments, retry_segment_spans
 
 
 _SCHEMA = """
@@ -181,5 +181,9 @@ class ArticleStore:
         article["segments"] = [
             {"id": segment_id, "kind": kind, "start": start, "end": end, "text": body[start:end]}
             for segment_id, kind, start, end in spans
+        ]
+        article["retry_segments"] = [
+            {"id": start, "start": start, "end": end, "text": body[start:end]}
+            for start, end in retry_segment_spans(body)
         ]
         return article

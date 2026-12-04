@@ -66,6 +66,7 @@ test('uploads preserve the filename and use different fields for the first readi
 
   await uploadRecording(file, { articleId: 3, versionId: 9 }, send);
   await uploadRecording(file, { firstAttemptId: 'first', sentenceId: 17 }, send);
+  await uploadRecording(file, { firstAttemptId: 'first', retrySegmentId: 0 }, send);
   assert.equal(uploads[0][0], '/api/attempts');
   assert.equal(uploads[0][1], 'POST');
   assert.equal(uploads[0][2].get('article_id'), '3');
@@ -74,4 +75,7 @@ test('uploads preserve the filename and use different fields for the first readi
   assert.equal(uploads[1][0], '/api/attempts/first/retries');
   assert.equal(uploads[1][2].get('sentence_id'), '17');
   assert.equal(uploads[1][2].get('article_id'), null);
+  assert.equal(uploads[2][0], '/api/attempts/first/retries?retry_segment_id=0');
+  assert.equal(uploads[2][2].get('sentence_id'), null);
+  assert.equal(uploads[2][2].get('file').name, 'reading.m4a');
 });

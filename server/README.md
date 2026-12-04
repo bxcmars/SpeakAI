@@ -95,18 +95,21 @@ if ($aloud.audio_url) { Start-Process "http://127.0.0.1:8765$($aloud.audio_url)"
 
 R02 的 `aloud` 应标记为疑似漏读，回放应包含 `read after`。如果提示缺少音频或模型，先检查录音能否播放、`SpeakAI` 环境是否激活，以及响应里的文件路径。遇到转写差异时，用 `$attempt.audio_url` 播完整录音，按同一音频的秒数判断。报告记录文本对齐和回听依据。重启后，用 `$attempt.attempt_id` 查询 `GET /api/attempts/{id}`，原始录音和用于回放的 PCM 都保存在 `local/audio/attempts/`。
 
-## 重练第一句并对照首读
+## 重读原文句段并对照首读
 
-沿用上节 PowerShell 中的 `$attempt` 和 `$aloud`。在 Windows「录音机」只读 **I usually read aloud after class.**，回听确认 `aloud`、`after class` 都完整后保存。把 `$retryFile` 换成这份录音的实际路径。
+重读范围取自原版文章，由中英文标点划分。逗号、分号、冒号、顿号、破折号等都可以分隔句段，词内的撇号、连字符和小数点保留。沿用上节 PowerShell 中的 `$attempt` 和 `$aloud`。在 Windows「录音机」读完整的目标句段 **I usually read aloud after class.**，回听确认首尾完整后保存。把 `$retryFile` 换成这份录音的实际路径。
 
 ```powershell
 $retryFile = 'D:/path/to/first-sentence-retry.m4a'
+$articleUrl = "$api/articles/$($attempt.article_id)"
+$original = Invoke-RestMethod "${articleUrl}?version_id=$($attempt.version_id)"
+$segment = $original.retry_segments | Where-Object { $_.start -le $aloud.start_offset -and $aloud.end_offset -le $_.end } | Select-Object -First 1
 $retryUrl = "$api/attempts/$($attempt.attempt_id)/retries"
-$answer = curl.exe --fail-with-body -sS -F "sentence_id=$($aloud.sentence_id)" -F "file=@$retryFile" $retryUrl
+$answer = curl.exe --fail-with-body -sS -F "file=@$retryFile" "${retryUrl}?retry_segment_id=$($segment.id)"
 if ($LASTEXITCODE -eq 0) { $retry = $answer | ConvertFrom-Json } else { $answer }
 ```
 
-重练成功时会返回新的 `attempt_id`，`first_attempt_id` 指向之前的首读。`sentence_text` 显示本次练习的原版句子。查看 `aloud` 对照，并分别播放首读和重练。
+重读成功时会返回新的 `attempt_id`，`first_attempt_id` 指向之前的首读。`sentence_text` 显示完整的重读句段。直接选择原文句段时，可将 `$segment` 设为 `$original.retry_segments` 中对应的项，例如第一段 `$original.retry_segments[0]`。查看 `aloud` 对照，并分别播放首读和重读。
 
 ```powershell
 $retry.comparison | Format-List
@@ -122,7 +125,7 @@ Start-Process "http://127.0.0.1:8765$($retry.audio_url)"
 
 1. 保存页面预填的两句短文，或从「已有文章」打开一篇同样的短文。播放第一句示范，再点击「开始录音」。浏览器首次提示时允许麦克风。
 2. 首读时第一句故意漏掉 `aloud`，第二句照读。点击「停止」后先试听，再点击「提交录音」。如果转写把目标词标为疑似漏读，可以直接播放该词的相邻原音。
-3. 点击「重练 aloud 所在句」，只读第一句并补读 `aloud`。试听后提交。确认页面分别列出原首读、单句重练和 `aloud` 的识别状态。
+3. 在「选择要重读的句子」里选第一句并点「重读所选句子」，或在 `aloud` 提示旁点「重读所在句」。看清「重读目标句子」显示的完整内容，整句读完再试听和提交。确认页面分别列出原首读、重读句段和 `aloud` 的识别状态。
 4. 保留提交后的网页地址。重启本机服务后刷新该地址，首读、漏词片段和重练录音应仍能分别播放。
 
 录音开始时会暂停页面播放器。停止录音后，预览留在当前浏览器，按「提交录音」才保存到本机服务。麦克风授权失败时检查浏览器地址栏的站点权限。已保存后仍可用原地址查询，保留两轮各自的文章范围。

@@ -96,6 +96,13 @@ def _get_sentence(version: dict, sentence_id: int) -> dict:
     return sentence
 
 
+def _get_retry_segment(version: dict, segment_id: int) -> dict:
+    segment = next((item for item in version["retry_segments"] if item["id"] == segment_id), None)
+    if segment is None:
+        raise HTTPException(404, "找不到这个版本中的指定重读句段。")
+    return segment
+
+
 def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DIR) -> FastAPI:
     demo_audio = DemoAudio(local_directory / "models/tts/kokoro", local_directory / "audio/demo")
     attempts = ReadingAttempts(local_directory)
@@ -148,20 +155,26 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             raise HTTPException(404, "找不到这篇文章或指定的版本。")
         return version
 
-    @api.get("/api/articles/{article_id}/versions/{version_id}/sentences/{sentence_id}/demo")
-    def sentence_demo(article_id: int, version_id: int, sentence_id: int, store: Store) -> FileResponse:
-        sentence = _get_sentence(get_article(article_id, store, version_id), sentence_id)
+    def _demo_response(segment: dict) -> FileResponse:
         try:
-            wav = demo_audio.wav_for(sentence["text"])
+            wav = demo_audio.wav_for(segment["text"])
         except DemoUnavailable as error:
             raise HTTPException(503, str(error)) from error
         except ImportError as error:
             _LOGGER.exception("The local TTS dependencies could not be loaded")
             raise HTTPException(503, "示范音依赖无法加载。请在 SpeakAI 环境检查服务日志。") from error
         except Exception as error:
-            _LOGGER.exception("Could not synthesize demo for sentence %s", sentence_id)
+            _LOGGER.exception("Could not synthesize demo for segment %s", segment["id"])
             raise HTTPException(500, "生成示范音失败。请查看本机服务日志后重试。") from error
         return FileResponse(wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+    @api.get("/api/articles/{article_id}/versions/{version_id}/sentences/{sentence_id}/demo")
+    def sentence_demo(article_id: int, version_id: int, sentence_id: int, store: Store) -> FileResponse:
+        return _demo_response(_get_sentence(get_article(article_id, store, version_id), sentence_id))
+
+    @api.get("/api/articles/{article_id}/versions/{version_id}/retry-segments/{segment_id}/demo")
+    def retry_segment_demo(article_id: int, version_id: int, segment_id: int, store: Store) -> FileResponse:
+        return _demo_response(_get_retry_segment(get_article(article_id, store, version_id), segment_id))
 
     async def _save_reading(store: Store, version: dict, file: FormUpload,
                             retry: SentenceRetry | None = None) -> dict:
@@ -199,11 +212,15 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         return report
 
     @api.post("/api/attempts/{attempt_id}/retries", status_code=201)
-    async def create_retry(attempt_id: str, request: Request, store: Store) -> dict:
+    async def create_retry(attempt_id: str, request: Request, store: Store, retry_segment_id: int | None = None) -> dict:
         first = await run_in_threadpool(_get_first_attempt, attempt_id, store)
-        async with _attempt_form(request, "sentence_id") as ((sentence_id,), file):
+        ids = ("sentence_id",) if retry_segment_id is None else ()
+        async with _attempt_form(request, *ids) as (scope_ids, file):
             version = await run_in_threadpool(get_article, first["article_id"], store, first["version_id"])
-            retry = SentenceRetry(first, _get_sentence(version, sentence_id))
+            if retry_segment_id is None:
+                retry = SentenceRetry(first, _get_sentence(version, scope_ids[0]))
+            else:
+                retry = SentenceRetry(first, _get_retry_segment(version, retry_segment_id), by_punctuation=True)
             return await _save_reading(store, version, file, retry)
 
     @api.get("/api/attempts/{attempt_id}/retries")

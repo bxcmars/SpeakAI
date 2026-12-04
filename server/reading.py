@@ -29,6 +29,7 @@ class ReferenceWord:
 class SentenceRetry:
     first: dict
     sentence: dict
+    by_punctuation: bool = False
 
 
 def _reference(version: dict) -> list[ReferenceWord]:
@@ -139,7 +140,8 @@ class ReadingAttempts:
                *, retry: SentenceRetry | None = None) -> dict:
         reference = _reference(version)
         if retry is not None:
-            reference = [word for word in reference if word.sentence_id == retry.sentence["id"]]
+            scope = retry.sentence
+            reference = [word for word in reference if scope["start"] <= word.start and word.end <= scope["end"]]
         if not reference or len(reference) > 500:
             raise RecordingError("朗读范围需要包含 1 到 500 个词或数字。")
         self._directory.mkdir(parents=True, exist_ok=True)
@@ -173,14 +175,20 @@ class ReadingAttempts:
             if retry is not None:
                 first = retry.first
                 first_attempt_id = first["attempt_id"]
-                sentence_id = retry.sentence["id"]
                 article_url = f"/api/articles/{version['article_id']}/versions/{version['version_id']}"
+                sentence_id = reference[0].sentence_id
+                demo_path = f"sentences/{sentence_id}"
+                if retry.by_punctuation:
+                    segment_id = retry.sentence["id"]
+                    demo_path = f"retry-segments/{segment_id}"
+                    report.update(retry_segment_id=segment_id, start_offset=retry.sentence["start"],
+                                  end_offset=retry.sentence["end"])
                 report.update({
                     "first_attempt_id": first_attempt_id, "first_audio_url": first["audio_url"],
                     "first_scope": first["scope"], "first_asr": first["asr"],
                     "first_assessment_version": first["assessment_version"],
                     "sentence_id": sentence_id, "sentence_text": retry.sentence["text"],
-                    "demo_audio_url": f"{article_url}/sentences/{sentence_id}/demo",
+                    "demo_audio_url": f"{article_url}/{demo_path}/demo",
                     "comparison": _compare_omissions(first, reference, matched, omitted, duration),
                 })
             payload = json.dumps(report, ensure_ascii=False, allow_nan=False)

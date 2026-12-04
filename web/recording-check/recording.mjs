@@ -77,7 +77,8 @@ export async function uploadRecording(file, target, send = globalThis.fetch) {
   let path = '/api/attempts';
   if (target.firstAttemptId) {
     path += `/${encodeURIComponent(target.firstAttemptId)}/retries`;
-    form.set('sentence_id', target.sentenceId);
+    if (target.retrySegmentId == null) form.set('sentence_id', target.sentenceId);
+    else path += `?retry_segment_id=${encodeURIComponent(target.retrySegmentId)}`;
   } else {
     form.set('article_id', target.articleId);
     form.set('version_id', target.versionId);

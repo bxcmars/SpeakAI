@@ -23,7 +23,7 @@
     <section id="recording-panel" hidden>
       <h2 id="target-title">首读</h2>
       <p id="target-text"></p>
-      <label>单句示范 <select id="demo-sentence" aria-label="示范句子"></select></label>
+      <label>句段示范 <select id="demo-sentence" aria-label="示范句段"></select></label>
       <audio id="demo" controls preload="none" aria-label="示范音"></audio>
       <p>
         <button type="button" id="record">开始录音</button>
@@ -38,6 +38,10 @@
     <p id="status" role="status"></p>
     <section id="reports" hidden>
       <h2>朗读记录</h2>
+      <p>
+        <label>选择要重读的句子 <select id="retry-sentence"></select></label>
+        <button id="choose-retry" type="button" disabled>重读所选句子</button>
+      </p>
       <div id="first-report"></div>
       <div id="retry-reports"></div>
     </section>
