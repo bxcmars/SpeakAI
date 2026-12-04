@@ -1,14 +1,21 @@
-"""Local HTTP interface for the SpeakAI article library."""
+"""Local HTTP interface for the SpeakAI article library and speech tools."""
 
 from contextlib import asynccontextmanager
+import logging
 import os
 from pathlib import Path, PureWindowsPath
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, field_validator
 
+from .demo import DemoAudio, DemoUnavailable
 from .storage import ArticleStore
+
+
+_DEFAULT_LOCAL_DIR = Path(__file__).resolve().parents[1] / "local"
+_LOGGER = logging.getLogger(__name__)
 
 
 class ArticleInput(BaseModel):
@@ -30,7 +37,9 @@ def _article_store(request: Request) -> ArticleStore:
 Store = Annotated[ArticleStore, Depends(_article_store)]
 
 
-def create_app(database_path: Path) -> FastAPI:
+def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DIR) -> FastAPI:
+    demo_audio = DemoAudio(local_directory / "models/tts/kokoro", local_directory / "audio/demo")
+
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         application.state.articles = ArticleStore(database_path)
@@ -77,8 +86,31 @@ def create_app(database_path: Path) -> FastAPI:
             raise HTTPException(404, "找不到这篇文章或指定的版本。")
         return version
 
+    @api.get("/api/articles/{article_id}/versions/{version_id}/sentences/{sentence_id}/demo")
+    def sentence_demo(article_id: int, version_id: int, sentence_id: int, store: Store) -> FileResponse:
+        version = get_article(article_id, store, version_id)
+        sentence = next(
+            (segment for segment in version["segments"]
+             if segment["id"] == sentence_id and segment["kind"] == "sentence"),
+            None,
+        )
+        if sentence is None:
+            raise HTTPException(404, "找不到这个版本中的指定句子。")
+        try:
+            wav = demo_audio.wav_for(sentence["text"])
+        except DemoUnavailable as error:
+            raise HTTPException(503, str(error)) from error
+        except ImportError as error:
+            _LOGGER.exception("The local TTS dependencies could not be loaded")
+            raise HTTPException(503, "示范音依赖无法加载。请在 SpeakAI 环境检查服务日志。") from error
+        except Exception as error:
+            _LOGGER.exception("Could not synthesize demo for sentence %s", sentence_id)
+            raise HTTPException(500, "生成示范音失败。请查看本机服务日志后重试。") from error
+        return FileResponse(wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
     return api
 
 
-_DEFAULT_DATABASE = Path(__file__).resolve().parents[1] / "local" / "db" / "speakai.sqlite3"
-app = create_app(Path(os.environ.get("SPEAKAI_DB_PATH") or _DEFAULT_DATABASE))
+_LOCAL_DIR = Path(os.environ.get("SPEAKAI_LOCAL_DIR") or _DEFAULT_LOCAL_DIR)
+_DATABASE = Path(os.environ.get("SPEAKAI_DB_PATH") or (_LOCAL_DIR / "db/speakai.sqlite3"))
+app = create_app(_DATABASE, local_directory=_LOCAL_DIR)

@@ -1,4 +1,4 @@
-# 文章库后端
+# 本机服务
 
 ## Windows 本机启动
 
@@ -49,3 +49,22 @@ curl.exe --fail -F 'file=@D:/path/to/article.txt' "$api/imports"
 ```powershell
 python -B -m unittest discover -s tests -p 'test_article*.py'
 ```
+
+## 按句播放示范音
+
+本机 `SpeakAI` 环境使用 `requirements.txt` 中的 Kokoro ONNX。确认项目下的 `local/models/tts/kokoro/` 已有 `kokoro-v1.0.onnx` 和 `voices-v1.0.bin`。服务按需在 CPU 加载本机文件，使用美式 `af_heart` 音色和 `1.0×` 语速。首次生成后将 WAV 缓存在 `local/audio/demo/`。如需另用一个本机数据目录，启动前设置 `SPEAKAI_LOCAL_DIR`，模型、示范缓存和默认数据库都相对于该目录。
+
+先按本页的 Windows 启动步骤运行服务，再在第二个 PowerShell 中保存短文并选出首句。
+
+```powershell
+$api = 'http://127.0.0.1:8765/api'
+$text = 'I usually read aloud after class. It helps me notice the words I miss.'
+$reading = Invoke-RestMethod "$api/articles" -Method Post -ContentType 'application/json; charset=utf-8' -Body (@{title='Reading demo'; body=$text} | ConvertTo-Json)
+$sentence = $reading.segments | Where-Object kind -eq 'sentence' | Select-Object -First 1
+$demo = "$api/articles/$($reading.article_id)/versions/$($reading.version_id)/sentences/$($sentence.id)/demo"
+Start-Process $demo
+```
+
+浏览器应显示音频播放器。按播放，核听 `I usually read aloud after class.` 是否读全以及 `aloud` 是否清楚。刷新页面或重启服务后可打开同一地址。编辑文章会生成新版本，旧地址仍对应旧句。遇到 `503` 时检查服务提示的模型位置和 `SpeakAI` 环境，遇到 `500` 时查看启动窗口的日志。
+
+运行 `python -B -m unittest discover -s tests` 可验证文章库、音频接口、版本归属和缓存。
