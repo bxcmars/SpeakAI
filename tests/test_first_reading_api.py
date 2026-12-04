@@ -17,8 +17,13 @@ def create_asr_test_app():
     from server.asr import LocalAsr, Transcription, Word
     from server.main import app
 
-    def transcribe(_engine, _wav):
-        words = SAMPLE.lower().replace("aloud ", "").replace(".", "").split()
+    def transcribe(_engine, recording):
+        with wave.open(str(recording)) as audio:
+            seconds = audio.getnframes() / audio.getframerate()
+        text = SAMPLE if seconds >= 8 else SAMPLE.split(". ", 1)[0]
+        if seconds >= 4:
+            text = text.replace("aloud ", "")
+        words = text.lower().replace(".", "").split()
         timed = tuple(Word(word, index * 0.5, index * 0.5 + 0.4) for index, word in enumerate(words))
         return Transcription(" ".join(words), timed, {"engine": "fixture"})
 
@@ -26,9 +31,9 @@ def create_asr_test_app():
     return app
 
 
-def recording_fixture():
+def recording_fixture(seconds=8):
     buffer = BytesIO()
-    signal = array("h", (index % 65521 - 32760 for index in range(8 * 16_000)))
+    signal = array("h", (index % 65521 - 32760 for index in range(seconds * 16_000)))
     if sys.byteorder != "little":
         signal.byteswap()
     with wave.open(buffer, "wb") as wav:
@@ -38,16 +43,20 @@ def recording_fixture():
 
 
 def post_recording(port, article, data):
+    return post_audio(port, "/api/attempts", {name: article[name] for name in ("article_id", "version_id")}, data)
+
+
+def post_audio(port, url, fields, data):
     boundary = "speakai-first-reading-fixture"
     form = []
-    for name in ("article_id", "version_id"):
-        form.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{article[name]}\r\n'.encode())
+    for name, value in fields.items():
+        form.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
     form.extend([
         (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="reading.wav"\r\n'
          'Content-Type: audio/wav\r\n\r\n').encode(),
         data, f"\r\n--{boundary}--\r\n".encode(),
     ])
-    status, _, response = raw_request(port, "POST", "/api/attempts", b"".join(form),
+    status, _, response = raw_request(port, "POST", url, b"".join(form),
                                       f"multipart/form-data; boundary={boundary}")
     return status, json.loads(response)
 

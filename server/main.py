@@ -16,7 +16,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 
 from .asr import MAX_BYTES, AsrUnavailable, RecordingError, clip_recording
 from .demo import DemoAudio, DemoUnavailable
-from .reading import ReadingAttempts
+from .reading import ReadingAttempts, SentenceRetry
 from .storage import ArticleStore
 
 
@@ -49,7 +49,7 @@ class _OversizedUpload(MultiPartException):
 
 
 @asynccontextmanager
-async def _attempt_form(request: Request):
+async def _attempt_form(request: Request, *id_fields: str):
     content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if content_type != "multipart/form-data":
         raise HTTPException(415, "请用 multipart/form-data 提交录音。")
@@ -67,25 +67,32 @@ async def _attempt_form(request: Request):
 
     try:
         form = await MultiPartParser(request.headers, bounded_stream(), max_files=1,
-                                     max_fields=2, max_part_size=128).parse()
+                                     max_fields=len(id_fields), max_part_size=128).parse()
     except _OversizedUpload as error:
         raise HTTPException(413, too_large) from error
     except MultiPartException as error:
-        raise HTTPException(422, "请提交文章 ID、版本 ID 和一个录音文件。") from error
+        raise HTTPException(422, "请提交朗读范围和一个录音文件。") from error
     try:
         try:
-            article_id = int(form["article_id"])
-            version_id = int(form["version_id"])
+            ids = tuple(int(form[field]) for field in id_fields)
             file = form["file"]
         except (KeyError, TypeError, ValueError) as error:
-            raise HTTPException(422, "请提交有效的文章 ID、版本 ID 和录音文件。") from error
+            raise HTTPException(422, "请提交有效的朗读范围和录音文件。") from error
         if not isinstance(file, FormUpload):
             raise HTTPException(422, "请提交录音文件。")
         if file.size is not None and file.size > MAX_BYTES:
             raise HTTPException(413, too_large)
-        yield article_id, version_id, file
+        yield ids, file
     finally:
         await form.close()
+
+
+def _get_sentence(version: dict, sentence_id: int) -> dict:
+    sentence = next((segment for segment in version["segments"]
+                     if segment["id"] == sentence_id and segment["kind"] == "sentence"), None)
+    if sentence is None:
+        raise HTTPException(404, "找不到这个版本中的指定句子。")
+    return sentence
 
 
 def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DIR) -> FastAPI:
@@ -140,14 +147,7 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
 
     @api.get("/api/articles/{article_id}/versions/{version_id}/sentences/{sentence_id}/demo")
     def sentence_demo(article_id: int, version_id: int, sentence_id: int, store: Store) -> FileResponse:
-        version = get_article(article_id, store, version_id)
-        sentence = next(
-            (segment for segment in version["segments"]
-             if segment["id"] == sentence_id and segment["kind"] == "sentence"),
-            None,
-        )
-        if sentence is None:
-            raise HTTPException(404, "找不到这个版本中的指定句子。")
+        sentence = _get_sentence(get_article(article_id, store, version_id), sentence_id)
         try:
             wav = demo_audio.wav_for(sentence["text"])
         except DemoUnavailable as error:
@@ -160,22 +160,27 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             raise HTTPException(500, "生成示范音失败。请查看本机服务日志后重试。") from error
         return FileResponse(wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
+    async def _save_reading(store: Store, version: dict, file: FormUpload,
+                            retry: SentenceRetry | None = None) -> dict:
+        try:
+            return await run_in_threadpool(attempts.create, store, version, file.file, retry=retry)
+        except RecordingError as error:
+            raise HTTPException(422, str(error)) from error
+        except AsrUnavailable as error:
+            raise HTTPException(503, str(error)) from error
+        except ImportError as error:
+            _LOGGER.exception("Could not load local ASR dependencies")
+            raise HTTPException(503, "转写依赖无法加载。请在 SpeakAI 环境检查服务日志。") from error
+        except Exception as error:
+            _LOGGER.exception("Could not save reading for article %s version %s",
+                              version["article_id"], version["version_id"])
+            raise HTTPException(500, "处理录音失败。请查看本机服务日志后重试。") from error
+
     @api.post("/api/attempts", status_code=201)
     async def create_attempt(request: Request, store: Store) -> dict:
-        async with _attempt_form(request) as (article_id, version_id, file):
+        async with _attempt_form(request, "article_id", "version_id") as ((article_id, version_id), file):
             version = await run_in_threadpool(get_article, article_id, store, version_id)
-            try:
-                return await run_in_threadpool(attempts.create, store, version, file.file)
-            except RecordingError as error:
-                raise HTTPException(422, str(error)) from error
-            except AsrUnavailable as error:
-                raise HTTPException(503, str(error)) from error
-            except ImportError as error:
-                _LOGGER.exception("Could not load local ASR dependencies")
-                raise HTTPException(503, "转写依赖无法加载。请在 SpeakAI 环境检查服务日志。") from error
-            except Exception as error:
-                _LOGGER.exception("Could not save first reading for article %s version %s", article_id, version_id)
-                raise HTTPException(500, "处理录音失败。请查看本机服务日志后重试。") from error
+            return await _save_reading(store, version, file)
 
     @api.get("/api/attempts/{attempt_id}")
     def get_attempt(attempt_id: str, store: Store) -> dict:
@@ -183,6 +188,25 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         if report is None:
             raise HTTPException(404, "找不到这次朗读。")
         return json.loads(report)
+
+    def _get_first_attempt(attempt_id: str, store: Store) -> dict:
+        report = get_attempt(attempt_id, store)
+        if report["scope"] != "article":
+            raise HTTPException(409, "请从最初的整篇首读选择要重练的句子。")
+        return report
+
+    @api.post("/api/attempts/{attempt_id}/retries", status_code=201)
+    async def create_retry(attempt_id: str, request: Request, store: Store) -> dict:
+        first = await run_in_threadpool(_get_first_attempt, attempt_id, store)
+        async with _attempt_form(request, "sentence_id") as ((sentence_id,), file):
+            version = await run_in_threadpool(get_article, first["article_id"], store, first["version_id"])
+            retry = SentenceRetry(first, _get_sentence(version, sentence_id))
+            return await _save_reading(store, version, file, retry)
+
+    @api.get("/api/attempts/{attempt_id}/retries")
+    def list_retries(attempt_id: str, store: Store) -> list[dict]:
+        _get_first_attempt(attempt_id, store)
+        return [json.loads(report) for report in store.list_retries(attempt_id)]
 
     @api.get("/api/attempts/{attempt_id}/audio")
     def attempt_audio(attempt_id: str, store: Store) -> FileResponse:

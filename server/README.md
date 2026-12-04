@@ -94,3 +94,24 @@ if ($aloud.audio_url) { Start-Process "http://127.0.0.1:8765$($aloud.audio_url)"
 ```
 
 R02 的 `aloud` 应标记为疑似漏读，回放应包含 `read after`。如果提示缺少音频或模型，先检查录音能否播放、`SpeakAI` 环境是否激活，以及响应里的文件路径。遇到转写差异时，用 `$attempt.audio_url` 播完整录音，按同一音频的秒数判断。报告记录文本对齐和回听依据。重启后，用 `$attempt.attempt_id` 查询 `GET /api/attempts/{id}`，原始录音和用于回放的 PCM 都保存在 `local/audio/attempts/`。
+
+## 重练第一句并对照首读
+
+沿用上节 PowerShell 中的 `$attempt` 和 `$aloud`。在 Windows「录音机」只读 **I usually read aloud after class.**，回听确认 `aloud`、`after class` 都完整后保存。把 `$retryFile` 换成这份录音的实际路径。
+
+```powershell
+$retryFile = 'D:/path/to/first-sentence-retry.m4a'
+$retryUrl = "$api/attempts/$($attempt.attempt_id)/retries"
+$answer = curl.exe --fail-with-body -sS -F "sentence_id=$($aloud.sentence_id)" -F "file=@$retryFile" $retryUrl
+if ($LASTEXITCODE -eq 0) { $retry = $answer | ConvertFrom-Json } else { $answer }
+```
+
+重练成功时会返回新的 `attempt_id`，`first_attempt_id` 指向之前的首读。`sentence_text` 显示本次练习的原版句子。查看 `aloud` 对照，并分别播放首读和重练。
+
+```powershell
+$retry.comparison | Format-List
+Start-Process "http://127.0.0.1:8765$($retry.first_audio_url)"
+Start-Process "http://127.0.0.1:8765$($retry.audio_url)"
+```
+
+`matched` 表示重练转写和原词匹配，`suspected_omission` 表示仍疑似漏读，`unconfirmed` 表示转写差异使该词无法确认。首读范围是整篇，重练只评所选句子。重启服务后执行 `Invoke-RestMethod $retryUrl` 可重新找到每条重练的记录和回放地址。提交新录音时仍用同一个首读地址。

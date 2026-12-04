@@ -40,6 +40,11 @@ CREATE TABLE IF NOT EXISTS attempts (
     version_id INTEGER NOT NULL REFERENCES article_versions(id),
     report TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS attempt_retries (
+    attempt_id TEXT PRIMARY KEY REFERENCES attempts(id),
+    first_attempt_id TEXT NOT NULL REFERENCES attempts(id)
+);
+CREATE INDEX IF NOT EXISTS retries_by_first_attempt ON attempt_retries(first_attempt_id);
 """
 
 
@@ -63,8 +68,8 @@ class ArticleStore:
                 db.executescript(_SCHEMA)
             elif version != 1:
                 raise RuntimeError(f"Unsupported article database schema version: {version}")
-            # The new table is additive. Existing clients can still open the article tables.
-            db.execute(_ATTEMPTS)
+            # These tables are additive. Existing clients can still read their saved articles and attempts.
+            db.executescript(_ATTEMPTS)
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=10)
@@ -120,15 +125,31 @@ class ArticleStore:
             )
             return [dict(row) for row in rows]
 
-    def save_attempt(self, attempt_id: str, version_id: int, report: str) -> None:
+    def save_attempt(self, attempt_id: str, version_id: int, report: str,
+                     *, first_attempt_id: str | None = None) -> None:
         with closing(self._connect()) as db, db:
             db.execute("INSERT INTO attempts (id, version_id, report) VALUES (?, ?, ?)",
                        (attempt_id, version_id, report))
+            if first_attempt_id is not None:
+                db.execute("INSERT INTO attempt_retries (attempt_id, first_attempt_id) VALUES (?, ?)",
+                           (attempt_id, first_attempt_id))
 
     def get_attempt(self, attempt_id: str) -> str | None:
         with closing(self._connect()) as db:
             row = db.execute("SELECT report FROM attempts WHERE id = ?", (attempt_id,)).fetchone()
             return row["report"] if row else None
+
+    def list_retries(self, first_attempt_id: str) -> list[str]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                """
+                SELECT attempts.report FROM attempts
+                JOIN attempt_retries ON attempt_retries.attempt_id = attempts.id
+                WHERE attempt_retries.first_attempt_id = ? ORDER BY attempts.rowid
+                """,
+                (first_attempt_id,),
+            )
+            return [row["report"] for row in rows]
 
     def _insert_version(
         self, db: sqlite3.Connection, article_id: int, version: int, title: str, body: str,

@@ -1,4 +1,4 @@
-"""Save one whole-article reading and build its omission replay evidence."""
+"""Save first readings and sentence retries with their replay evidence."""
 
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -23,6 +23,12 @@ class ReferenceWord:
     text: str
     start: int
     end: int
+
+
+@dataclass(frozen=True)
+class SentenceRetry:
+    first: dict
+    sentence: dict
 
 
 def _reference(version: dict) -> list[ReferenceWord]:
@@ -93,6 +99,34 @@ def _context(index: int, reference: list[ReferenceWord], matched: dict[int, Word
             "text": " ".join(word.text for word in anchors)}
 
 
+def _compare_omissions(first: dict, reference: list[ReferenceWord], matched: dict[int, Word],
+                       omitted: list[int], duration: float) -> list[dict]:
+    old_findings = {(item["word_id"], item["start_offset"]): item for item in first["findings"]
+                    if item["kind"] == "suspected_omission"}
+    omitted_indices = set(omitted)
+    comparison = []
+    for index, word in enumerate(reference):
+        old = old_findings.get((word.word_id, word.start))
+        if old is None:
+            continue
+        recognized = matched.get(index)
+        word_time = None
+        if recognized is not None and recognized.has_interval(duration):
+            word_time = {"start_seconds": recognized.start, "end_seconds": recognized.end}
+        if recognized is not None:
+            status = "matched"
+        elif index in omitted_indices:
+            status = "suspected_omission"
+        else:
+            status = "unconfirmed"
+        comparison.append({
+            "expected": word.text, "word_id": word.word_id, "start_offset": word.start,
+            "first_status": old["kind"], "first_context_audio_url": old["audio_url"],
+            "retry_status": status, "retry_word_time": word_time,
+        })
+    return comparison
+
+
 class ReadingAttempts:
     def __init__(self, local: Path):
         self._directory = local / "audio" / "attempts"
@@ -101,10 +135,13 @@ class ReadingAttempts:
     def audio_path(self, attempt_id: str) -> Path:
         return self._directory / attempt_id / "reading.wav"
 
-    def create(self, store: ArticleStore, version: dict, recording: BinaryIO) -> dict:
+    def create(self, store: ArticleStore, version: dict, recording: BinaryIO,
+               *, retry: SentenceRetry | None = None) -> dict:
         reference = _reference(version)
+        if retry is not None:
+            reference = [word for word in reference if word.sentence_id == retry.sentence["id"]]
         if not reference or len(reference) > 500:
-            raise RecordingError("首读需要包含 1 到 500 个英文词或数字。")
+            raise RecordingError("朗读范围需要包含 1 到 500 个词或数字。")
         self._directory.mkdir(parents=True, exist_ok=True)
         attempt_id = uuid4().hex
         url = f"/api/attempts/{attempt_id}"
@@ -126,15 +163,30 @@ class ReadingAttempts:
                 })
             report = {
                 "attempt_id": attempt_id, "article_id": version["article_id"], "version_id": version["version_id"],
-                "scope": "article", "mode": "independent", "created_at": datetime.now(timezone.utc).isoformat(),
+                "scope": "sentence" if retry is not None else "article",
+                "mode": "independent", "created_at": datetime.now(timezone.utc).isoformat(),
                 "duration_seconds": duration, "asr": result.engine, "assessment_version": 1,
                 "transcript": result.text, "recognized_words": [asdict(word) for word in result.words],
                 "audio_url": f"{url}/audio", "findings": findings,
             }
+            first_attempt_id = None
+            if retry is not None:
+                first = retry.first
+                first_attempt_id = first["attempt_id"]
+                sentence_id = retry.sentence["id"]
+                article_url = f"/api/articles/{version['article_id']}/versions/{version['version_id']}"
+                report.update({
+                    "first_attempt_id": first_attempt_id, "first_audio_url": first["audio_url"],
+                    "first_scope": first["scope"], "first_asr": first["asr"],
+                    "first_assessment_version": first["assessment_version"],
+                    "sentence_id": sentence_id, "sentence_text": retry.sentence["text"],
+                    "demo_audio_url": f"{article_url}/sentences/{sentence_id}/demo",
+                    "comparison": _compare_omissions(first, reference, matched, omitted, duration),
+                })
             payload = json.dumps(report, ensure_ascii=False, allow_nan=False)
             saved = staging.rename(self._directory / attempt_id)
             try:
-                store.save_attempt(attempt_id, version["version_id"], payload)
+                store.save_attempt(attempt_id, version["version_id"], payload, first_attempt_id=first_attempt_id)
             except BaseException:
                 saved.rename(staging)
                 raise
