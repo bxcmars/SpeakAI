@@ -1,0 +1,1 @@
+"""SpeakAI local application server."""
