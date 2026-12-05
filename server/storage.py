@@ -5,7 +5,7 @@ from hashlib import sha256
 from pathlib import Path
 import sqlite3
 
-from .text import article_segments
+from .text import article_segments, retry_segment_spans
 
 
 _SCHEMA = """
@@ -34,6 +34,22 @@ PRAGMA user_version = 1;
 COMMIT;
 """
 
+_ATTEMPTS = """
+CREATE TABLE IF NOT EXISTS attempts (
+    id TEXT PRIMARY KEY,
+    version_id INTEGER NOT NULL REFERENCES article_versions(id),
+    report TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS attempt_retries (
+    attempt_id TEXT PRIMARY KEY REFERENCES attempts(id),
+    first_attempt_id TEXT NOT NULL REFERENCES attempts(id)
+);
+CREATE INDEX IF NOT EXISTS attempts_by_version ON attempts(version_id);
+CREATE INDEX IF NOT EXISTS retries_by_first_attempt ON attempt_retries(first_attempt_id);
+"""
+
+_HISTORY_PAGE_SIZE = 20
+
 
 def _article_text(title: str, body: str) -> tuple[str, str]:
     title = title.strip()
@@ -55,6 +71,8 @@ class ArticleStore:
                 db.executescript(_SCHEMA)
             elif version != 1:
                 raise RuntimeError(f"Unsupported article database schema version: {version}")
+            # These tables are additive. Existing clients can still read their saved articles and attempts.
+            db.executescript(_ATTEMPTS)
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=10)
@@ -110,6 +128,60 @@ class ArticleStore:
             )
             return [dict(row) for row in rows]
 
+    def save_attempt(self, attempt_id: str, version_id: int, report: str,
+                     *, first_attempt_id: str | None = None) -> None:
+        with closing(self._connect()) as db, db:
+            db.execute("INSERT INTO attempts (id, version_id, report) VALUES (?, ?, ?)",
+                       (attempt_id, version_id, report))
+            if first_attempt_id is not None:
+                db.execute("INSERT INTO attempt_retries (attempt_id, first_attempt_id) VALUES (?, ?)",
+                           (attempt_id, first_attempt_id))
+
+    def get_attempt(self, attempt_id: str) -> str | None:
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT report FROM attempts WHERE id = ?", (attempt_id,)).fetchone()
+            return row["report"] if row else None
+
+    def list_retries(self, first_attempt_id: str) -> list[str]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                """
+                SELECT attempts.report FROM attempts
+                JOIN attempt_retries ON attempt_retries.attempt_id = attempts.id
+                WHERE attempt_retries.first_attempt_id = ? ORDER BY attempts.rowid
+                """,
+                (first_attempt_id,),
+            )
+            return [row["report"] for row in rows]
+
+    def list_first_readings(self, article_id: int, before: int | None) -> dict | None:
+        with closing(self._connect()) as db:
+            if db.execute("SELECT 1 FROM articles WHERE id = ?", (article_id,)).fetchone() is None:
+                return None
+            rows = db.execute(
+                """
+                SELECT a.rowid AS cursor, a.id AS attempt_id, v.id AS version_id, v.version, v.title,
+                       json_extract(a.report, '$.created_at') AS created_at,
+                       json_extract(a.report, '$.duration_seconds') AS duration_seconds,
+                       (SELECT COUNT(*) FROM attempt_retries WHERE first_attempt_id = a.id) AS retry_count
+                FROM article_versions v
+                JOIN attempts a ON a.version_id = v.id
+                WHERE v.article_id = ?
+                  AND (? IS NULL OR a.rowid < ?)
+                  AND NOT EXISTS (SELECT 1 FROM attempt_retries WHERE attempt_id = a.id)
+                ORDER BY a.rowid DESC
+                LIMIT ?
+                """,
+                (article_id, before, before, _HISTORY_PAGE_SIZE + 1),
+            ).fetchall()
+        summaries = []
+        for row in rows[:_HISTORY_PAGE_SIZE]:
+            summary = dict(row)
+            summary.pop("cursor")
+            summaries.append(summary)
+        next_before = rows[_HISTORY_PAGE_SIZE - 1]["cursor"] if len(rows) > _HISTORY_PAGE_SIZE else None
+        return {"attempts": summaries, "next_before": next_before}
+
     def _insert_version(
         self, db: sqlite3.Connection, article_id: int, version: int, title: str, body: str,
     ) -> dict:
@@ -140,5 +212,9 @@ class ArticleStore:
         article["segments"] = [
             {"id": segment_id, "kind": kind, "start": start, "end": end, "text": body[start:end]}
             for segment_id, kind, start, end in spans
+        ]
+        article["retry_segments"] = [
+            {"id": start, "start": start, "end": end, "text": body[start:end]}
+            for start, end in retry_segment_spans(body)
         ]
         return article

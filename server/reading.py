@@ -1,0 +1,306 @@
+"""Save first readings and sentence retries with their replay evidence."""
+
+from collections.abc import Iterator
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+import json
+from itertools import groupby
+import logging
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import BinaryIO
+from unicodedata import category
+from uuid import uuid4
+
+from .asr import RATE, RecordingError, TOKEN, Word, normalize_token, save_recording
+from .speech import PauseAnalyzer, Transcriber
+from .storage import ArticleStore
+from .text import article_segments
+
+_TAIL_SECONDS = 0.30
+_NEXT_SENTENCE_GUARD = 0.10
+_MAX_PAUSE_PADDING = 0.50
+_WORD_REPLAY_PADDING = 0.60
+_COMPOUND_MAX_GAP = 0.20
+_MAX_REFERENCE_WORDS = 500
+_LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ReferenceWord:
+    word_id: int
+    sentence_id: int
+    text: str
+    start: int
+    end: int
+
+
+@dataclass(frozen=True)
+class SentenceRetry:
+    first: dict
+    sentence: dict
+    by_punctuation: bool = False
+
+
+def _reference(version: dict) -> list[ReferenceWord]:
+    words = []
+    sentence_id = None
+    for segment in version["segments"]:
+        if segment["kind"] == "sentence":
+            sentence_id = segment["id"]
+        elif segment["kind"] == "word":
+            for token in TOKEN.finditer(segment["text"]):
+                words.append(ReferenceWord(segment["id"], sentence_id, token[0],
+                                           segment["start"] + token.start(), segment["start"] + token.end()))
+    return words
+
+
+def _align(reference: list[ReferenceWord], spoken: tuple[Word, ...]) -> tuple[dict[int, Word], list[int], dict[int, int]]:
+    target = [normalize_token(word.text) for word in reference]
+    costs = [list(range(len(spoken) + 1))]
+    for i, expected in enumerate(target, start=1):
+        previous = costs[-1]
+        row = [i]
+        for j, word in enumerate(spoken, start=1):
+            row.append(min(previous[j] + 1, row[-1] + 1, previous[j - 1] + (expected != word.text)))
+        costs.append(row)
+
+    matched = {}
+    omitted = []
+    i, j = len(target), len(spoken)
+    while i or j:
+        if i and j and costs[i][j] == costs[i - 1][j - 1] + (target[i - 1] != spoken[j - 1].text):
+            if target[i - 1] == spoken[j - 1].text:
+                matched[i - 1] = spoken[j - 1]
+            i, j = i - 1, j - 1
+        elif i and costs[i][j] == costs[i - 1][j] + 1:
+            omitted.append(i - 1)
+            i -= 1
+        else:
+            j -= 1
+    return matched, omitted[::-1], _stable_match_positions(target, spoken, costs)
+
+
+def _stable_match_positions(target: list[str], spoken: tuple[Word, ...], costs: list[list[int]]) -> dict[int, int]:
+    # Follow every optimal path so repeats do not get assigned to an arbitrary occurrence.
+    pending = [(len(target), len(spoken))]
+    visited = set(pending)
+    choices = [set() for _ in target]
+    while pending:
+        i, j = pending.pop()
+        predecessors = []
+        cost = costs[i][j]
+        if i and j:
+            equal = target[i - 1] == spoken[j - 1].text
+            if cost == costs[i - 1][j - 1] + (not equal):
+                choices[i - 1].add(j - 1 if equal else None)
+                predecessors.append((i - 1, j - 1))
+        if i and cost == costs[i - 1][j] + 1:
+            choices[i - 1].add(None)
+            predecessors.append((i - 1, j))
+        if j and cost == costs[i][j - 1] + 1:
+            predecessors.append((i, j - 1))
+        for previous in predecessors:
+            if previous not in visited:
+                visited.add(previous)
+                pending.append(previous)
+    return {index: next(iter(options)) for index, options in enumerate(choices)
+            if len(options) == 1 and None not in options}
+
+
+def _timed_word_spans(body: str, reference: list[ReferenceWord], spoken: tuple[Word, ...],
+                      stable: dict[int, int], duration: float) -> Iterator[tuple[int, dict]]:
+    last_end = 0.0
+    for word_id, group in groupby(enumerate(reference), key=lambda item: item[1].word_id):
+        parts = list(group)
+        cursor = last_end
+        previous = None
+        for index, _ in parts:
+            position = stable.get(index)
+            if position is None:
+                break
+            word = spoken[position]
+            if not word.has_interval(duration) or word.start < cursor:
+                break
+            if previous is not None and (position != previous + 1 or word.start > cursor + _COMPOUND_MAX_GAP):
+                break
+            previous = position
+            cursor = word.end
+        else:
+            start = spoken[stable[parts[0][0]]].start
+            start_offset, end_offset = parts[0][1].start, parts[-1][1].end
+            # The tokenizer can stop inside a decomposed character. Keep it as plain text.
+            if ((start_offset and category(body[start_offset - 1]).startswith("M"))
+                    or (end_offset < len(body) and category(body[end_offset]).startswith("M"))):
+                continue
+            last_end = cursor
+            yield word_id, {
+                "text": body[start_offset:end_offset], "start_offset": start_offset, "end_offset": end_offset,
+                "start_seconds": start, "end_seconds": cursor,
+            }
+
+
+def _word_timings(body: str, reference: list[ReferenceWord], spoken: tuple[Word, ...], stable: dict[int, int],
+                  duration: float, url: str) -> list[dict]:
+    return [{
+        "word_id": word_id, **span,
+        "context": {
+            "start_sample": round(max(0.0, span["start_seconds"] - _WORD_REPLAY_PADDING) * RATE),
+            "end_sample": round(min(duration, span["end_seconds"] + _WORD_REPLAY_PADDING) * RATE),
+        },
+        "audio_url": f"{url}/words/{word_id}/audio",
+    } for word_id, span in _timed_word_spans(body, reference, spoken, stable, duration)]
+
+
+def demo_word_timings(wav: Path, text: str, transcriber: Transcriber) -> list[dict]:
+    segments = [{"id": number, "kind": kind, "start": start, "text": text[start:end]}
+                for number, (kind, start, end) in enumerate(article_segments(text))]
+    reference = _reference({"segments": segments})
+    if not reference or len(reference) > _MAX_REFERENCE_WORDS:
+        return []
+    with TemporaryDirectory(prefix="speakai-demo-timing-") as directory:
+        workspace = Path(directory)
+        with wav.open("rb") as source:
+            duration = save_recording(source, workspace)
+        spoken = transcriber.transcribe(workspace / "reading.wav").words
+    _, _, stable = _align(reference, spoken)
+    return [span for _, span in _timed_word_spans(text, reference, spoken, stable, duration)]
+
+
+def _context(index: int, reference: list[ReferenceWord], matched: dict[int, Word], duration: float) -> dict | None:
+    sentence_id = reference[index].sentence_id
+    timed = [(position, word) for position, word in sorted(matched.items()) if word.has_interval(duration)]
+    left = [word for position, word in timed if position < index and reference[position].sentence_id == sentence_id]
+    right = [word for position, word in timed if position > index and reference[position].sentence_id == sentence_id]
+    anchors = left[-1:] + right[:1]
+    if not anchors:
+        # A whole skipped sentence still has context in the preceding and following speech.
+        before = next((word for position, word in reversed(timed) if position < index), None)
+        after = next((word for position, word in timed if position > index), None)
+        anchors = [word for word in (before, after) if word is not None]
+    if not anchors or (len(anchors) == 2 and not (anchors[0].start < anchors[1].start and anchors[0].end <= anchors[1].end)):
+        return None
+
+    end = anchors[-1].end + _TAIL_SECONDS
+    if len(right) >= 2 and right[1].start >= right[0].start:
+        end = max(end, right[1].end + _TAIL_SECONDS)
+    next_sentence = next((word.start for position, word in timed
+                          if position > index and reference[position].sentence_id != sentence_id), None)
+    if next_sentence is not None and next_sentence >= anchors[-1].end:
+        boundary = max(anchors[-1].end, next_sentence - _NEXT_SENTENCE_GUARD)
+        if 0 < len(right) <= 2 and boundary <= end + _MAX_PAUSE_PADDING:
+            end = boundary
+        else:
+            end = min(end, boundary)
+    return {"start_seconds": anchors[0].start, "end_seconds": round(min(duration, end), 6),
+            "text": " ".join(word.text for word in anchors)}
+
+
+def _compare_omissions(first: dict, reference: list[ReferenceWord], matched: dict[int, Word],
+                       omitted: list[int], duration: float) -> list[dict]:
+    old_findings = {(item["word_id"], item["start_offset"]): item for item in first["findings"]
+                    if item["kind"] == "suspected_omission"}
+    omitted_indices = set(omitted)
+    comparison = []
+    for index, word in enumerate(reference):
+        old = old_findings.get((word.word_id, word.start))
+        if old is None:
+            continue
+        recognized = matched.get(index)
+        word_time = None
+        if recognized is not None and recognized.has_interval(duration):
+            word_time = {"start_seconds": recognized.start, "end_seconds": recognized.end}
+        if recognized is not None:
+            status = "matched"
+        elif index in omitted_indices:
+            status = "suspected_omission"
+        else:
+            status = "unconfirmed"
+        comparison.append({
+            "expected": word.text, "word_id": word.word_id, "start_offset": word.start,
+            "first_status": old["kind"], "first_context_audio_url": old["audio_url"],
+            "retry_status": status, "retry_word_time": word_time,
+        })
+    return comparison
+
+
+class ReadingAttempts:
+    def __init__(self, local: Path, asr: Transcriber, pauses: PauseAnalyzer):
+        self._directory = local / "audio" / "attempts"
+        self._asr = asr
+        self._pauses = pauses
+
+    def audio_path(self, attempt_id: str) -> Path:
+        return self._directory / attempt_id / "reading.wav"
+
+    def create(self, store: ArticleStore, version: dict, recording: BinaryIO,
+               *, retry: SentenceRetry | None = None) -> dict:
+        reference = _reference(version)
+        if retry is not None:
+            scope = retry.sentence
+            reference = [word for word in reference if scope["start"] <= word.start and word.end <= scope["end"]]
+        if not reference or len(reference) > _MAX_REFERENCE_WORDS:
+            raise RecordingError("朗读范围需要包含 1 到 500 个词或数字。")
+        self._directory.mkdir(parents=True, exist_ok=True)
+        attempt_id = uuid4().hex
+        url = f"/api/attempts/{attempt_id}"
+        with TemporaryDirectory(prefix=".pending-", dir=self._directory) as directory:
+            staging = Path(directory)
+            duration = save_recording(recording, staging)
+            result = self._asr.transcribe(staging / "reading.wav")
+            matched, omitted, stable = _align(reference, result.words)
+            locations = {id(word): (position, reference[position].sentence_id) for position, word in matched.items()}
+            anchors = [(*locations.get(id(word), (None, None)), word) for word in result.words]
+            try:
+                pause_analysis = self._pauses(staging / "reading.wav", anchors, url)
+            except Exception:
+                _LOGGER.exception("Pause analysis failed for attempt %s", attempt_id)
+                pause_analysis = {"status": "unavailable", "pauses": []}
+            findings = []
+            for index in omitted:
+                word = reference[index]
+                finding_id = len(findings) + 1
+                context = _context(index, reference, matched, duration)
+                findings.append({
+                    "id": finding_id, "kind": "suspected_omission", "basis": "asr_alignment",
+                    "expected": word.text, "word_id": word.word_id, "sentence_id": word.sentence_id,
+                    "start_offset": word.start, "end_offset": word.end, "context": context,
+                    "audio_url": f"{url}/findings/{finding_id}/audio" if context else None,
+                })
+            report = {
+                "attempt_id": attempt_id, "article_id": version["article_id"], "version_id": version["version_id"],
+                "scope": "sentence" if retry is not None else "article",
+                "mode": "independent", "created_at": datetime.now(timezone.utc).isoformat(),
+                "duration_seconds": duration, "asr": result.engine, "assessment_version": 1,
+                "transcript": result.text, "recognized_words": [asdict(word) for word in result.words],
+                "audio_url": f"{url}/audio", "findings": findings, "pause_analysis": pause_analysis,
+                "word_timings": _word_timings(version["body"], reference, result.words, stable, duration, url),
+            }
+            first_attempt_id = None
+            if retry is not None:
+                first = retry.first
+                first_attempt_id = first["attempt_id"]
+                article_url = f"/api/articles/{version['article_id']}/versions/{version['version_id']}"
+                sentence_id = reference[0].sentence_id
+                demo_path = f"sentences/{sentence_id}"
+                if retry.by_punctuation:
+                    segment_id = retry.sentence["id"]
+                    demo_path = f"retry-segments/{segment_id}"
+                    report["retry_segment_id"] = segment_id
+                report.update({
+                    "first_attempt_id": first_attempt_id, "first_audio_url": first["audio_url"],
+                    "first_scope": first["scope"], "first_asr": first["asr"],
+                    "first_assessment_version": first["assessment_version"],
+                    "sentence_id": sentence_id, "sentence_text": retry.sentence["text"],
+                    "start_offset": retry.sentence["start"], "end_offset": retry.sentence["end"],
+                    "demo_audio_url": f"{article_url}/{demo_path}/demo",
+                    "comparison": _compare_omissions(first, reference, matched, omitted, duration),
+                })
+            payload = json.dumps(report, ensure_ascii=False, allow_nan=False)
+            saved = staging.rename(self._directory / attempt_id)
+            try:
+                store.save_attempt(attempt_id, version["version_id"], payload, first_attempt_id=first_attempt_id)
+            except BaseException:
+                saved.rename(staging)
+                raise
+            return report

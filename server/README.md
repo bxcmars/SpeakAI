@@ -1,4 +1,4 @@
-# 文章库后端
+# 本机服务
 
 ## Windows 本机启动
 
@@ -16,6 +16,71 @@ Invoke-RestMethod 'http://127.0.0.1:8765/api/health'
 ```
 
 数据库默认位于 `local/db/speakai.sqlite3`。启动前可设置 `SPEAKAI_DB_PATH` 使用另一数据库，例如本地测试文件。打开 PowerShell 后可用 `-Port` 参数选择端口。
+
+## 正式网页
+
+启动后，用 Edge 打开 [SpeakAI](http://127.0.0.1:8765/app/)。网页由同一个本机服务直接提供，打开后可以在「朗读训练」「文章库」「学习记录」之间切换。使用 `-Port` 启动时，请把地址里的 `8765` 换成实际端口。前端文件在 `web/app/`，运行时使用浏览器原生模块，无需安装 npm 包或执行单独的构建。原来的[录音验收页](http://127.0.0.1:8765/recording-check/)可继续用来对照测试。
+
+1. **文章库。** 点击「导入文章」，选择 UTF-8 TXT、DOCX 或文本型 PDF 后提取并校对，也可以直接粘贴正文。保存后，卡片会显示文章标题和正文预览。再次编辑会保存为新版本，旧报告继续使用录音当时的原文。收藏保存在当前浏览器和端口的站点数据中。
+2. **朗读训练。** 选文章和示范句段，播放并调整播放速度。开始录音时在浏览器中允许使用麦克风。录完先试听，再提交评测。报告里可回听完整录音、点词或播放证据片段。选择疑似漏读所在句段或直接选句，可以录制关联到本次首读的重读。麦克风无法读取时，先检查 Edge 地址栏权限和 Windows「系统 → 声音 → 输入」。
+3. **学习记录。** 选择近 7 天、近 30 天或全部。列表以整篇首读为入口，展示关联的重读次数，打开报告可切换到重读。时长趋势按本机日期汇总首读时长，至少有两天的数据才绘图。两次首读可按评测设置和文章版本核对，详情可播放对应原声。
+
+在 Edge 播放示范时，正文会按这份示范音的词时间高亮。暂停会定格当前词，拖动进度条会更新对应位置，变速时继续跟随音频。首次播放某个句段时，本机会分析示范音并缓存结果。对齐仍在进行时可先听示范，词时间可用后会开始逐词高亮。词时间无法确认时，保留句段高亮。
+
+网页接入已有文章列表、导入预览、文章新版本、示范音、首读与重读、原声片段及历史对比接口。当前反馈使用录音时长、识别词、疑似漏读和停顿等实际指标。文章删除、口音切换、综合发音分和能力雷达图需要额外的服务端支持。
+
+跟读与独立朗读用于切换练习时是否显示示范控制，历史按服务实际保存的整篇首读和句段重读组织。整篇首读最多评测 500 个词或数字。正文较长时，可从文章库选取所需部分并导入为多篇短文。
+
+### 前端验收
+
+在项目根目录执行以下命令。浏览器端到端验收使用现有 WAV 样本和本机模型，在 `local/cache/app/frontend-*` 中创建独立数据库，并保存截图与 `acceptance.json`。请将占位路径换成已准备的本机文件。
+
+```powershell
+conda activate SpeakAI
+node --test --test-isolation=none tests/test_frontend.mjs tests/test_browser_recording.mjs
+python -B -m unittest discover -s tests
+node tests/verify_frontend.mjs (Get-Process -Id $PID).Path '<Edge 可执行文件>' '<R02 WAV>' '<R08 WAV>'
+```
+
+## 更换本机语音模型
+
+默认语音识别使用 faster-whisper。已有 whisper.cpp Windows CPU CLI 和对应 GGML 权重时，在启动服务的 PowerShell 中切换。服务重启后，新的录音报告会标出实际使用的引擎与模型。
+
+```powershell
+conda activate SpeakAI
+$env:SPEAKAI_ASR_ENGINE = 'whisper.cpp'
+.\scripts\start-local.ps1
+```
+
+可在启动前用以下环境变量指定已经准备好的本机文件。相对路径按项目根目录解释。建议将一份新权重放在独立目录，再修改路径并重启。
+
+| 变量 | 含义与默认值 |
+| --- | --- |
+| `SPEAKAI_ASR_ENGINE` | `faster-whisper` 或 `whisper.cpp` |
+| `SPEAKAI_ASR_MODEL` | faster-whisper 使用 CTranslate2 模型目录 `local/models/asr/faster-whisper-base.en`，含权重、配置、tokenizer 和词表。whisper.cpp 使用 `local/models/asr/ggml-base.en.bin` |
+| `SPEAKAI_ASR_CLI` | whisper.cpp 的 CLI，默认为 `local/tools/asr/b5907/Release/whisper-cli.exe`。随发行包提供的 DLL 保持在原目录 |
+| `SPEAKAI_KOKORO_DIR` | Kokoro ONNX 权重和音色文件目录，默认为 `local/models/tts/kokoro` |
+
+切回 faster-whisper 时，先停止当前服务。在原来的 PowerShell 中执行下面的命令，再启动服务。下一份新录音应显示 `faster-whisper / base.en`。
+
+```powershell
+$env:SPEAKAI_ASR_ENGINE = 'faster-whisper'
+$env:SPEAKAI_ASR_MODEL = $null
+.\scripts\start-local.ps1
+```
+
+ASR、示范音和停顿分析分别由 `server/speech.py` 组合。ASR 输入为 16 kHz 单声道 PCM WAV，输出转写、可选词时间和模型标识。词时间统一用秒，缺乏可靠位置时保留转写及整段回放。示范音提供可播放的 WAV，音色和权重变动会更新缓存标识。停顿分析读取同一 PCM 和可用词锚点，使用独立的本机设置。音素诊断的候选方法仍在实验中。
+
+浏览器能比较首读疑似漏读和重练的识别状态。跨模型重练会标出识别模型变更，避免把转写差异直接解读为朗读变化。比较方案时，在相同人工参考和同一 PCM 下分别查看识别错误率、可用词时间覆盖率和处理时间。发音诊断走独立人工标注与误报验证。
+
+云端增强属于可选的未来接入方案。若采用云端，使用同一输入输出约定及验收样例，发送录音前由用户授权，凭证只从后端本机配置读取。
+
+使用已有 R02、R08 复跑 Windows 端到端换模。脚本在隔离数据库中依次使用两套本机 ASR，复核旧报告、原声、重读关联和示范缓存。
+
+```powershell
+$shell = (Get-Process -Id $PID).Path
+python -B tests/verify_model_switch.py $shell
+```
 
 ## 保存后重启验收
 
@@ -38,9 +103,18 @@ Invoke-RestMethod "${article}?version_id=$($first.version_id)"
 
 第一条应显示 `school` 和版本 2，第二条应显示原来的 `class` 和版本 1。两次响应都包含段落、句子和单词的字符区间。
 
-要查看 TXT 的导入预览，可在 PowerShell 将下面的文件路径换成实际 UTF-8 TXT。校对后使用文章保存接口提交正文。
+## 导入文件并校对
+
+1. 打开录音验收页，在「导入文件」里选择 UTF-8 TXT、DOCX 或有可选文字的 PDF，再点「提取正文」。文件名会填入标题，提取结果会出现在正文框。
+2. 校对标题和正文，再点「保存文章」。保存后，下方会出现对应的朗读内容和句段示范。点「取消导入」可回到原编辑内容和朗读记录。
+3. 含图像或空白页的混合 PDF 会列出没有提取到文字的页码。纯扫描件可先转成可复制文字，再粘贴到正文框。复杂分栏和表格建议校对文字顺序。
+
+单个文件最多 10 MiB，PDF 最多 100 页，正文最多 20 万字符。整篇首读上限为 500 词或数字，长文可分成多篇练习。文本型 PDF 使用 `requirements.txt` 固定的 pypdf 7.2.0，在本机提取。 [pypdf 版本与许可](https://pypi.org/project/pypdf/7.2.0/)
+
+从 PowerShell 调用同一预览入口时，将示例路径换成实际文件。响应的 `text` 可传给文章保存接口，混合 PDF 的 `skipped_pages` 会列出未提取到文字的页。
 
 ```powershell
+$api = 'http://127.0.0.1:8765/api'
 curl.exe --fail -F 'file=@D:/path/to/article.txt' "$api/imports"
 ```
 
@@ -49,3 +123,131 @@ curl.exe --fail -F 'file=@D:/path/to/article.txt' "$api/imports"
 ```powershell
 python -B -m unittest discover -s tests -p 'test_article*.py'
 ```
+
+## 按句播放示范音
+
+本机 `SpeakAI` 环境使用 `requirements.txt` 中的 Kokoro ONNX。确认项目下的 `local/models/tts/kokoro/` 已有 `kokoro-v1.0.onnx` 和 `voices-v1.0.bin`。服务按需在 CPU 加载本机文件，使用美式 `af_heart` 音色和 `1.0×` 语速。首次生成后将 WAV 缓存在 `local/audio/demo/`。如需另用一个本机数据目录，启动前设置 `SPEAKAI_LOCAL_DIR`，模型、示范缓存和默认数据库都相对于该目录。
+
+先按本页的 Windows 启动步骤运行服务，再在第二个 PowerShell 中保存短文并选出首句。
+
+```powershell
+$api = 'http://127.0.0.1:8765/api'
+$text = 'I usually read aloud after class. It helps me notice the words I miss.'
+$reading = Invoke-RestMethod "$api/articles" -Method Post -ContentType 'application/json; charset=utf-8' -Body (@{title='Reading demo'; body=$text} | ConvertTo-Json)
+$sentence = $reading.segments | Where-Object kind -eq 'sentence' | Select-Object -First 1
+$demo = "$api/articles/$($reading.article_id)/versions/$($reading.version_id)/sentences/$($sentence.id)/demo"
+Start-Process $demo
+```
+
+浏览器应显示音频播放器。按播放，核听 `I usually read aloud after class.` 是否读全以及 `aloud` 是否清楚。刷新页面或重启服务后可打开同一地址。编辑文章会生成新版本，旧地址仍对应旧句。遇到 `503` 时检查服务提示的模型位置和 `SpeakAI` 环境，遇到 `500` 时查看启动窗口的日志。
+
+运行 `python -B -m unittest discover -s tests` 可验证文章库、音频接口、版本归属和缓存。
+
+## 上传首读并回听疑似漏词
+
+在已准备的 `SpeakAI` 环境启动服务。转写读取 `local/models/asr/faster-whisper-base.en/` 下已有的 `model.bin`、`config.json`、`tokenizer.json` 和 `vocabulary.txt`。首读支持 WAV、M4A、WebM、Ogg 单音轨录音，每份最多 120 秒、25 MiB。
+
+在 Windows「录音机」读两句话。测试漏读时只略过第一句的 `aloud`，第二句照读。先在录音机回听，确认 `read after` 和第二句完整，再保存录音。已有 R02 时可复用它。
+
+```powershell
+$api = 'http://127.0.0.1:8765/api'
+$text = 'I usually read aloud after class. It helps me notice the words I miss.'
+$reading = Invoke-RestMethod "$api/articles" -Method Post -ContentType 'application/json; charset=utf-8' -Body (@{title='First reading'; body=$text} | ConvertTo-Json)
+$recording = 'D:/Homework/SpeakAI/local/audio/asr/input/R02.m4a'
+$answer = curl.exe --fail-with-body -sS -F "article_id=$($reading.article_id)" -F "version_id=$($reading.version_id)" -F "file=@$recording" "$api/attempts"
+if ($LASTEXITCODE -eq 0) { $attempt = $answer | ConvertFrom-Json } else { $answer }
+```
+
+将 `$recording` 换成你的录音路径。提交成功后，下面的命令显示实际转写和疑似漏词，并打开对应原录音片段。
+
+```powershell
+$attempt.transcript
+$aloud = $attempt.findings | Where-Object expected -eq 'aloud' | Select-Object -First 1
+$aloud.context
+if ($aloud.audio_url) { Start-Process "http://127.0.0.1:8765$($aloud.audio_url)" }
+```
+
+R02 的 `aloud` 应标记为疑似漏读，回放应包含 `read after`。如果提示缺少音频或模型，先检查录音能否播放、`SpeakAI` 环境是否激活，以及响应里的文件路径。遇到转写差异时，用 `$attempt.audio_url` 播完整录音，按同一音频的秒数判断。报告记录文本对齐和回听依据。重启后，用 `$attempt.attempt_id` 查询 `GET /api/attempts/{id}`，原始录音和用于回放的 PCM 都保存在 `local/audio/attempts/`。
+
+## 重读原文句段并对照首读
+
+重读范围取自原版文章，由中英文标点划分。逗号、分号、冒号、顿号、破折号等都可以分隔句段，词内的撇号、连字符和小数点保留。沿用上节 PowerShell 中的 `$attempt` 和 `$aloud`。在 Windows「录音机」读完整的目标句段 **I usually read aloud after class.**，回听确认首尾完整后保存。把 `$retryFile` 换成这份录音的实际路径。
+
+```powershell
+$retryFile = 'D:/path/to/first-sentence-retry.m4a'
+$articleUrl = "$api/articles/$($attempt.article_id)"
+$original = Invoke-RestMethod "${articleUrl}?version_id=$($attempt.version_id)"
+$segment = $original.retry_segments | Where-Object { $_.start -le $aloud.start_offset -and $aloud.end_offset -le $_.end } | Select-Object -First 1
+$retryUrl = "$api/attempts/$($attempt.attempt_id)/retries"
+$answer = curl.exe --fail-with-body -sS -F "file=@$retryFile" "${retryUrl}?retry_segment_id=$($segment.id)"
+if ($LASTEXITCODE -eq 0) { $retry = $answer | ConvertFrom-Json } else { $answer }
+```
+
+重读成功时会返回新的 `attempt_id`，`first_attempt_id` 指向之前的首读。`sentence_text` 显示完整的重读句段。直接选择原文句段时，可将 `$segment` 设为 `$original.retry_segments` 中对应的项，例如第一段 `$original.retry_segments[0]`。查看 `aloud` 对照，并分别播放首读和重读。
+
+```powershell
+$retry.comparison | Format-List
+Start-Process "http://127.0.0.1:8765$($retry.first_audio_url)"
+Start-Process "http://127.0.0.1:8765$($retry.audio_url)"
+```
+
+`matched` 表示重练转写和原词匹配，`suspected_omission` 表示仍疑似漏读，`unconfirmed` 表示转写差异使该词无法确认。首读范围是整篇，重练只评所选句子。重启服务后执行 `Invoke-RestMethod $retryUrl` 可重新找到每条重练的记录和回放地址。提交新录音时仍用同一个首读地址。
+
+## 浏览器录音验收
+
+在 PowerShell 激活已有 `SpeakAI` 环境并运行 `.\scripts\start-local.ps1`。用 Edge 或 Chrome 打开 `http://127.0.0.1:8765/recording-check/`。这里提供浏览器录音的验收控件，正式界面按用户模板设计。
+
+1. 保存页面预填的两句短文，或从「已有文章」打开一篇同样的短文。播放第一句示范，再点击「开始录音」。浏览器首次提示时允许麦克风。
+2. 首读时第一句故意漏掉 `aloud`，第二句照读。点击「停止」后先试听，再点击「提交录音」。如果转写把目标词标为疑似漏读，可以直接播放该词的相邻原音。
+3. 在「选择要重读的句子」里选第一句并点「重读所选句子」，或在 `aloud` 提示旁点「重读所在句」。看清「重读目标句子」显示的完整内容，整句读完再试听和提交。页面应显示「已保存重读录音和报告」。
+4. 保留重读页地址。刷新页面或重启本机服务后打开该地址，应能恢复同一个重读目标，并播放首读、漏词片段和重读录音。想主动开始新的整篇首读时，可点「切换到整篇首读」。
+
+录音开始时会暂停页面播放器。停止录音后，预览留在当前浏览器，按「提交录音」才保存到本机服务。麦克风授权失败时检查浏览器地址栏的站点权限。已保存后仍可用原地址查询，保留两轮各自的文章范围。
+
+自动验收使用 Chromium 的文件模拟麦克风。激活 `SpeakAI` 后，将下面两个 WAV 路径换成项目中用于首读和重练的样本，再运行。结果记录在本机 `local/cache/app/browser-recording-*` 下。[Chromium 模拟录音参数](https://chromium.googlesource.com/chromium/src.git/+/refs/heads/main/media/base/media_switches.cc)
+
+```powershell
+$shell = (Get-Process -Id $PID).Path
+$browser = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
+node tests/verify_browser_recording.mjs $shell $browser 'D:/path/to/first-reading.wav' 'D:/path/to/retry.wav'
+```
+
+## 查看停顿并回听原声
+
+用浏览器验收页提交首读或重读。报告在完整录音下方显示已检测到的内部停顿，列出起点、终点和时长。「句间停顿」由相邻的原文句子定位。「停顿」表示该处有可回听的间隙，词级时间不足以判断它在句内还是句间。
+
+点击停顿下方的播放按钮，听停顿前后的音节。默认检测门槛是 `0.350` 秒，回放在两侧各留 `0.350` 秒，并可扩展至原文匹配词的邻近音节。回放逐采样取自应用保存的同一份原录音。用已有 R02 或 R06 真人音频复现时，可以听 `class` 结束到 `It` 开始的过渡。语音检测、停顿和词级转写提示分开记录。
+
+在 `SpeakAI` 环境用 R02、R06 和已有停顿标注复跑 Windows 验收。测试会启动独立本机服务，并检查报告、边界和重启后的回放。带 `$edge` 参数会检查网页也显示同一个停顿。
+
+```powershell
+$shell = (Get-Process -Id $PID).Path
+$edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
+python -B tests/verify_pause_feedback.py $shell $edge
+```
+
+## 跟随录音高亮原文
+
+1. 在录音验收页提交首读或整句重读，在「朗读记录」里播放对应的完整录音。下方原文会随播放时钟高亮有词时间的词，拖动进度后也会更新。
+2. 点击有按钮的词语可听它附近的原声，播放器出现在原文下方。原声按既有词时间向两侧各留最多 `0.60` 秒，截取范围受录音首尾限制。
+3. 缺少可用词时间时，相关文字仍正常显示，整段录音仍可播放。遇到重复词造成多个等价对齐时，相关位置按缺少词时间处理。旧报告也能继续播放。重读按钮仍进入原文中按标点划分的整段。
+
+词时间是本机转写和原文对齐得出的估计。R02 的人工标注中，`read` 为 `2.24–2.86` 秒，转写估计为 `1.68–2.40` 秒。点词时可借助上下文回听。用上面的 Windows 浏览器验收命令可复核高亮、播放中跳转、点词、重启恢复和回放样本一致性。
+
+## 找回历次练习
+
+在录音验收页的「已有文章」选择要查看的文章，点击「查看练习历史」。列表按保存顺序从新到旧展示该文章各版的首读、录音时长和关联的重读次数。超过 20 条可点击「加载更早的首读」。
+
+点击一条首读链接可以打开当时的原文、完整首读和关联的整句重读。可以直接保存该报告的网址。文章后来改版时，旧报告依旧使用录音对应的版本。从报告返回列表时，会重新读取该文章最近的练习和重读次数。
+
+本机接口是 `GET /api/articles/{article_id}/history`。响应的 `attempts` 包含首读摘要，如有下一页，用 `?before=<next_before>` 继续读取。已有文章没有练习时会返回空列表。复跑 Windows 浏览器验收可核对两版文章的历史顺序、链接、重读数及重启后的原音。
+
+## 对比两次首读
+
+1. 在「已有文章」选择文章，再点「查看练习历史」。用「基准首读」和「对照首读」选择两条记录后，点击「对比首读」。更早的记录可先点「加载更早的首读」展开。
+2. 并排查看录音时长、识别词数、每分钟识别词数和疑似漏读提示。每分钟识别词数按整段录音时长估算，包含录音里的静音和停顿。可分别播放两次完整录音，有匹配的词时间或相邻片段时可以在同一页回听。
+3. 如果文章版本、评测版本或识别模型配置有差异，页面会提示具体原因。较早的首读可能缺少词表等配置记录，仍可从历史打开并分别回听。换模后可用新配置的两次首读进行对比。
+
+对比使用已保存的报告。疑似漏读按原版字符位置配对，所以同一个词在文中出现几次时，提示仍对应各自的位置。词数、词速和疑似漏读基于转写，适合结合原声核对。
+
+本机接口为 `GET /api/articles/{article_id}/history/compare?baseline_id=<基准首读ID>&candidate_id=<对照首读ID>`。返回结果的 `comparable` 表示可比性。可复跑上面的 Windows 浏览器验收，检查同版本的并排指标、两段录音以及跨版本提示。
