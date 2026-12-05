@@ -1,5 +1,6 @@
 """Save first readings and sentence retries with their replay evidence."""
 
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import json
@@ -14,12 +15,14 @@ from uuid import uuid4
 from .asr import RATE, RecordingError, TOKEN, Word, normalize_token, save_recording
 from .speech import PauseAnalyzer, Transcriber
 from .storage import ArticleStore
+from .text import article_segments
 
 _TAIL_SECONDS = 0.30
 _NEXT_SENTENCE_GUARD = 0.10
 _MAX_PAUSE_PADDING = 0.50
 _WORD_REPLAY_PADDING = 0.60
 _COMPOUND_MAX_GAP = 0.20
+_MAX_REFERENCE_WORDS = 500
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -105,9 +108,8 @@ def _stable_match_positions(target: list[str], spoken: tuple[Word, ...], costs: 
             if len(options) == 1 and None not in options}
 
 
-def _word_timings(body: str, reference: list[ReferenceWord], spoken: tuple[Word, ...], stable: dict[int, int],
-                  duration: float, url: str) -> list[dict]:
-    timings = []
+def _timed_word_spans(body: str, reference: list[ReferenceWord], spoken: tuple[Word, ...],
+                      stable: dict[int, int], duration: float) -> Iterator[tuple[int, dict]]:
     last_end = 0.0
     for word_id, group in groupby(enumerate(reference), key=lambda item: item[1].word_id):
         parts = list(group)
@@ -131,18 +133,38 @@ def _word_timings(body: str, reference: list[ReferenceWord], spoken: tuple[Word,
             if ((start_offset and category(body[start_offset - 1]).startswith("M"))
                     or (end_offset < len(body) and category(body[end_offset]).startswith("M"))):
                 continue
-            timings.append({
-                "word_id": word_id, "text": body[start_offset:end_offset],
-                "start_offset": start_offset, "end_offset": end_offset,
-                "start_seconds": start, "end_seconds": cursor,
-                "context": {
-                    "start_sample": round(max(0.0, start - _WORD_REPLAY_PADDING) * RATE),
-                    "end_sample": round(min(duration, cursor + _WORD_REPLAY_PADDING) * RATE),
-                },
-                "audio_url": f"{url}/words/{word_id}/audio",
-            })
             last_end = cursor
-    return timings
+            yield word_id, {
+                "text": body[start_offset:end_offset], "start_offset": start_offset, "end_offset": end_offset,
+                "start_seconds": start, "end_seconds": cursor,
+            }
+
+
+def _word_timings(body: str, reference: list[ReferenceWord], spoken: tuple[Word, ...], stable: dict[int, int],
+                  duration: float, url: str) -> list[dict]:
+    return [{
+        "word_id": word_id, **span,
+        "context": {
+            "start_sample": round(max(0.0, span["start_seconds"] - _WORD_REPLAY_PADDING) * RATE),
+            "end_sample": round(min(duration, span["end_seconds"] + _WORD_REPLAY_PADDING) * RATE),
+        },
+        "audio_url": f"{url}/words/{word_id}/audio",
+    } for word_id, span in _timed_word_spans(body, reference, spoken, stable, duration)]
+
+
+def demo_word_timings(wav: Path, text: str, transcriber: Transcriber) -> list[dict]:
+    segments = [{"id": number, "kind": kind, "start": start, "text": text[start:end]}
+                for number, (kind, start, end) in enumerate(article_segments(text))]
+    reference = _reference({"segments": segments})
+    if not reference or len(reference) > _MAX_REFERENCE_WORDS:
+        return []
+    with TemporaryDirectory(prefix="speakai-demo-timing-") as directory:
+        workspace = Path(directory)
+        with wav.open("rb") as source:
+            duration = save_recording(source, workspace)
+        spoken = transcriber.transcribe(workspace / "reading.wav").words
+    _, _, stable = _align(reference, spoken)
+    return [span for _, span in _timed_word_spans(text, reference, spoken, stable, duration)]
 
 
 def _context(index: int, reference: list[ReferenceWord], matched: dict[int, Word], duration: float) -> dict | None:
@@ -217,7 +239,7 @@ class ReadingAttempts:
         if retry is not None:
             scope = retry.sentence
             reference = [word for word in reference if scope["start"] <= word.start and word.end <= scope["end"]]
-        if not reference or len(reference) > 500:
+        if not reference or len(reference) > _MAX_REFERENCE_WORDS:
             raise RecordingError("朗读范围需要包含 1 到 500 个词或数字。")
         self._directory.mkdir(parents=True, exist_ok=True)
         attempt_id = uuid4().hex

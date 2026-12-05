@@ -212,6 +212,39 @@ try {
     await page.waitFor('.reading-text');
     await page.click('.demo-row .circle-button');
     await until(() => page.evaluate('document.querySelector(".demo-area audio").currentTime > 0'), 'demo playback');
+    const currentDemoWord = 'globalThis.CSS.highlights.get("speakai-demo-word")?.values().next().value?.toString() ?? ""';
+    await until(() => page.evaluate('Boolean(' + currentDemoWord + ')'), 'highlight of a spoken demo word');
+    const demoTrack = await page.evaluate(
+      '(async () => (await fetch(document.querySelector(".demo-area audio").getAttribute("src").split("?")[0] + "-track")).json())()',
+    );
+    assert.deepEqual(demoTrack.words.map(word => word.text), ['I', 'usually', 'read', 'aloud', 'after', 'class']);
+    await page.click('.demo-row .circle-button');
+    const seekDemo = async word => {
+      const timing = demoTrack.words.find(item => item.text === word);
+      const seconds = (timing.start_seconds + timing.end_seconds) / 2;
+      await page.evaluate('(() => { const seek = document.querySelector(".scrubber"); seek.value = ' + seconds
+        + '; seek.dispatchEvent(new Event("input")); })()');
+      await until(() => page.evaluate('(' + currentDemoWord + ') === ' + JSON.stringify(word)), 'seek to demo word ' + word);
+      assert.equal(await page.evaluate('document.querySelector(".demo-area audio").paused'), true);
+    };
+    await seekDemo('aloud');
+    await page.screenshot('demo-word-highlight');
+    await seekDemo('class');
+    await page.evaluate('const rate = document.querySelector(\'.demo-area select[aria-label="示范播放速度"]\'); rate.value = "0.75"; rate.dispatchEvent(new Event("change")); true');
+    assert.equal(await page.evaluate('document.querySelector(".demo-area audio").playbackRate'), 0.75);
+    await seekDemo('usually');
+    await page.click('.demo-row .circle-button');
+    await until(() => page.evaluate('(' + currentDemoWord + ') === "aloud"'), 'word highlight at 0.75×');
+    await page.evaluate('const picker = document.querySelector(\'.demo-area select[aria-label="示范句段"]\'); picker.selectedIndex = 1; picker.dispatchEvent(new Event("change")); true');
+    assert.equal(await page.evaluate(currentDemoWord), '', 'changing the selected sentence clears old demo highlights');
+    await page.evaluate('(() => { const request = globalThis.fetch; let release; const gate = new Promise(resolve => { release = resolve; });'
+      + ' globalThis.fetch = (path, options) => String(path).endsWith("/demo-track") ? gate.then(() => request(path, options)) : request(path, options);'
+      + ' globalThis.releaseTimingRequest = () => { globalThis.fetch = request; release(); }; })()');
+    await page.click('.demo-row .circle-button');
+    await until(() => page.evaluate('document.querySelector(".demo-area audio").currentTime > 0'), 'demo plays while alignment is waiting');
+    assert.equal(await page.evaluate(currentDemoWord), '');
+    await page.evaluate('globalThis.releaseTimingRequest()');
+    await until(() => page.evaluate('("It helps me notice the words I miss".split(" ")).includes(' + currentDemoWord + ')'), 'matching late word timings');
     const id = await page.record(10600, true);
     assert.match(await page.evaluate('document.querySelector(".findings").textContent'), /疑似漏读 · aloud/);
     await page.click('.findings .finding .icon-button');
@@ -303,12 +336,16 @@ try {
     }
     const long = await fetch(base + '/api/articles', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: 'Long article for preflight', body: 'reading '.repeat(501).trim() + '.' }),
+      body: JSON.stringify({ title: 'Long article for preflight', body: 'reading '.repeat(501).trim() + '.\n\nI usually read aloud after class.' }),
     });
     assert.equal(long.status, 201);
     await page.evaluate('location.hash = ' + JSON.stringify('#training?article=' + (await long.json()).article_id));
     await page.waitFor('.record-main:disabled');
     assert.match(await page.evaluate('document.querySelector(".recorder").textContent'), /超过 500/);
+    await page.evaluate('(() => { const picker = document.querySelector(\'.demo-area select[aria-label="示范句段"]\');'
+      + ' picker.selectedIndex = picker.options.length - 1; picker.dispatchEvent(new Event("change")); })()');
+    await page.click('.demo-row .circle-button');
+    await until(() => page.evaluate('document.querySelector(".reading-text").scrollTop > 0'), 'demo word scrolls into the reading pane');
     return { layouts };
   });
   const summary = { firstId: first.id, ...retried, ...checked, evidence };

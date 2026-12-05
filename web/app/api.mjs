@@ -34,6 +34,10 @@ export function demoUrl(article, segment) {
   return articlePath(article.article_id) + '/versions/' + article.version_id + '/retry-segments/' + segment.id + '/demo';
 }
 
+export function getDemoTrack(article, segment, { signal, timings = true }) {
+  return request(demoUrl(article, segment) + '-track' + (timings ? '' : '?timings=false'), { signal });
+}
+
 export function submitRecording(file, target) {
   return uploadRecording(file, target, async (path, options) => {
     const response = await fetch(path, options);

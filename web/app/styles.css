@@ -138,6 +138,7 @@ select { text-overflow: ellipsis; }
 .inline-word.sentence-active { border-radius: 0; background: #f0ebfe; }
 .inline-word:hover { color: #5040ce; background: #f2efff; }
 .inline-word[aria-current="true"] { color: #3b2aa7; background: #ded7ff; }
+.reading-text ::highlight(speakai-demo-word) { color: #2f238d; background-color: #d9d0ff; }
 .demo-area { border-top: 1px solid var(--line); padding: 14px 22px 17px; background: #fdfcff; }
 .demo-picker, .demo-row { display: flex; align-items: center; gap: 11px; }
 .demo-picker { color: var(--muted); margin-bottom: 10px; font-size: 13px; }

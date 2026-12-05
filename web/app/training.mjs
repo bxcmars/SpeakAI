@@ -1,7 +1,9 @@
-import { demoUrl, getArticle, getAttempt, getRetries, listArticles } from './api.mjs';
+import { demoUrl, getArticle, getAttempt, getDemoTrack, getRetries, listArticles } from './api.mjs';
 import { countReadingTokens, findRetrySegment, formatDate, readingParts, routeFor } from './model.mjs';
 import { clockText, makeRecorder } from './recorder.mjs';
 import { button, el, icon, iconButton, link, panel, select, statusBox } from './ui.mjs';
+
+const DEMO_TIMING_WAIT_MS = 2000;
 
 const pauseLabels = { between_sentences: '句间停顿', within_sentence: '句内停顿', unclassified: '停顿' };
 const retryLabels = { matched: '重读时已匹配', suspected_omission: '重读仍提示疑似漏读', unconfirmed: '重读结果未确认' };
@@ -65,7 +67,15 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   let currentWords = [];
   let textRanges = [];
   let highlightedSegment;
-  let demoSource;
+  const demoHighlights = typeof globalThis.Highlight === 'function' ? globalThis.CSS?.highlights : undefined;
+  const demoHighlightKey = 'speakai-demo-word';
+  let demoTrack;
+  let demoRequest;
+  let demoLoading = false;
+  let demoFocused = false;
+  let demoWordRanges = [];
+  let demoWord;
+  let demoFrame;
   let frame;
   let readingTokens = countReadingTokens(article.segments, retryTarget);
 
@@ -142,6 +152,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     for (const audio of workspace.querySelectorAll('audio')) {
       if (audio !== except) audio.pause();
     }
+    if (except !== demoAudio) clearDemoFocus();
   }
 
   function routeReport() {
@@ -180,7 +191,9 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       return line;
     });
     body.replaceChildren(...rows);
+    mapDemoWords();
     syncDemo();
+    syncDemoWord();
     updateActions();
   }
 
@@ -226,22 +239,117 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     }
   }
 
+  function mapDemoWords() {
+    demoWordRanges = [];
+    if (!demoHighlights || !demoTrack?.words.length) return;
+    let row = 0;
+    for (const word of demoTrack.words) {
+      const start = demoTrack.segment.start + word.start_offset;
+      const end = demoTrack.segment.start + word.end_offset;
+      while (textRanges[row]?.end <= start) row += 1;
+      let tail = row;
+      while (textRanges[tail]?.end < end) tail += 1;
+      const first = textRanges[row];
+      const last = textRanges[tail];
+      if (!first || !last || first.start > start || start >= end || end > last.end) continue;
+      const range = document.createRange();
+      range.setStart(first.node.firstChild, characters.slice(first.start, start).join('').length);
+      range.setEnd(last.node.firstChild, characters.slice(last.start, end).join('').length);
+      demoWordRanges.push({ word, range });
+    }
+  }
+
+  function syncDemoWord() {
+    cancelAnimationFrame(demoFrame);
+    if (!demoHighlights) return;
+    const time = demoAudio.currentTime;
+    const active = demoFocused && !demoAudio.ended &&
+      demoWordRanges.find(({ word }) => word.start_seconds <= time && time < word.end_seconds);
+    if (active !== demoWord) {
+      if (active) {
+        demoHighlights.set(demoHighlightKey, new Highlight(active.range));
+        const visible = body.getBoundingClientRect();
+        const wordBounds = active.range.getBoundingClientRect();
+        if (wordBounds.top < visible.top) body.scrollTop += wordBounds.top - visible.top - 12;
+        else if (wordBounds.bottom > visible.bottom) body.scrollTop += wordBounds.bottom - visible.bottom + 12;
+      } else demoHighlights.delete(demoHighlightKey);
+      demoWord = active;
+    }
+    if (demoFocused && !demoAudio.paused && !demoAudio.ended) demoFrame = requestAnimationFrame(syncDemoWord);
+  }
+
+  function clearDemoFocus() {
+    demoRequest?.abort();
+    demoRequest = null;
+    demoLoading = false;
+    if (demoTrack?.waiting) demoTrack = null;
+    demoFocused = false;
+    demoMessage.textContent = '';
+    syncDemoWord();
+    updateActions();
+  }
+
+  function showDemoHint(track) {
+    if (demoTrack !== track || !demoFocused) return;
+    demoMessage.textContent = track.words.length ? '' : track.waiting
+      ? '正在准备逐词高亮。' : '本句段使用整句高亮。';
+  }
+
+  async function prepareDemo(segment) {
+    const pending = new AbortController();
+    const { signal } = pending;
+    demoRequest = pending;
+    demoLoading = true;
+    updateActions();
+    try {
+      const readTrack = timings => getDemoTrack(article, segment, { signal, timings }).catch(() => null);
+      const timings = demoHighlights ? readTrack(true) : null;
+      const source = timings ? await readTrack(false) : null;
+      if (signal.aborted || !root.isConnected) return;
+      const track = { segment, words: [], waiting: Boolean(timings && source) };
+      demoTrack = track;
+      demoWordRanges = [];
+      demoAudio.src = source?.audio_url ?? demoUrl(article, segment);
+      if (track.waiting) {
+        const aligned = timings.then(result => {
+          if (signal.aborted || demoTrack !== track) return;
+          track.waiting = false;
+          if (result?.audio_url === source.audio_url && Array.isArray(result.words)) track.words = result.words;
+          mapDemoWords();
+          syncDemoWord();
+          showDemoHint(track);
+        });
+        let timer;
+        try { await Promise.race([aligned, new Promise(resolve => { timer = setTimeout(resolve, DEMO_TIMING_WAIT_MS); })]); }
+        finally { clearTimeout(timer); }
+      }
+      return signal.aborted ? undefined : track;
+    } finally {
+      if (demoRequest === pending) {
+        demoLoading = false;
+        updateActions();
+      }
+    }
+  }
+
   async function toggleDemo() {
-    if (!selectedSegment || recorder?.capturing()) return;
-    if (!demoAudio.paused) { demoAudio.pause(); demoMessage.textContent = ''; return; }
+    if (!selectedSegment || demoLoading || recorder?.capturing()) return;
+    if (!demoAudio.paused) { demoAudio.pause(); return; }
     stopPlayback(demoAudio);
     demoMessage.textContent = '正在准备示范…';
-    const source = demoUrl(article, selectedSegment);
-    if (demoSource !== source) { demoSource = source; demoAudio.src = source; }
+    const track = demoTrack?.segment === selectedSegment ? demoTrack : await prepareDemo(selectedSegment);
+    if (!track) return;
+    demoFocused = true;
     demoAudio.playbackRate = Number(speed.value);
     try {
       await demoAudio.play();
-      if (demoSource === source) demoMessage.textContent = '';
+      showDemoHint(track);
     } catch (error) {
-      if (demoSource !== source) return;
-      if (error.name === 'AbortError') demoMessage.textContent = '';
-      else {
-        demoSource = null;
+      if (demoTrack !== track || !demoFocused) return;
+      clearDemoFocus();
+      if (error.name === 'NotAllowedError') demoMessage.textContent = '示范已准备好，请再次点击播放。';
+      else if (error.name !== 'AbortError') {
+        demoTrack = null;
         demoMessage.textContent = '示范暂时无法播放，请重试。';
       }
     }
@@ -249,11 +357,12 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
 
   function changeDemo(segment) {
     selectedSegment = segment;
+    clearDemoFocus();
+    demoTrack = null;
+    demoWordRanges = [];
     demoAudio.pause();
     demoAudio.removeAttribute('src');
     demoAudio.load();
-    demoMessage.textContent = '';
-    demoSource = null;
     if (segment) sentenceSelect.value = String(segment.id);
     syncDemo();
   }
@@ -263,7 +372,10 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     follow.setAttribute('aria-pressed', String(mode === 'follow'));
     independent.setAttribute('aria-pressed', String(mode === 'independent'));
     demoArea.hidden = mode === 'independent';
-    if (mode === 'independent') demoAudio.pause();
+    if (mode === 'independent') {
+      demoAudio.pause();
+      clearDemoFocus();
+    }
   }
 
   follow.addEventListener('click', () => setMode('follow'));
@@ -274,7 +386,12 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   sentenceSelect.addEventListener('change', () => {
     changeDemo(article.retry_segments.find(item => item.id === Number(sentenceSelect.value)));
   });
-  for (const event of ['loadedmetadata', 'timeupdate', 'play', 'pause', 'ended', 'emptied']) demoAudio.addEventListener(event, syncDemo);
+  for (const event of ['loadedmetadata', 'timeupdate', 'play', 'pause', 'ended', 'emptied', 'seeking', 'seeked', 'ratechange']) {
+    demoAudio.addEventListener(event, () => {
+      syncDemo();
+      syncDemoWord();
+    });
+  }
   clip.addEventListener('ended', () => highlightWord(null));
   clip.addEventListener('pause', () => highlightWord(null));
 
@@ -301,7 +418,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     targetBar.hidden = !retryTarget;
     targetLabel.textContent = retryTarget ? '句段重读 · ' + retryTarget.text : '整篇朗读';
     sentenceSelect.disabled = Boolean(retryTarget) || Boolean(recorder?.capturing()) || !selectedSegment;
-    demoButton.disabled = Boolean(recorder?.capturing()) || !selectedSegment;
+    demoButton.disabled = Boolean(demoLoading || recorder?.capturing()) || !selectedSegment;
     follow.disabled = independent.disabled = Boolean(recorder?.capturing());
   }
 

@@ -1,6 +1,7 @@
 """Local HTTP interface for the SpeakAI article library and speech tools."""
 
 from contextlib import asynccontextmanager
+from functools import lru_cache
 import json
 import logging
 import os
@@ -19,7 +20,7 @@ from .asr import MAX_BYTES, AsrUnavailable, RecordingError, clip_recording, clip
 from .comparison import compare_readings
 from .demo import DemoUnavailable
 from .imports import MAX_IMPORT_BYTES, ArticleImportError, preview_document
-from .reading import ReadingAttempts, SentenceRetry
+from .reading import ReadingAttempts, SentenceRetry, demo_word_timings
 from .speech import SpeechProviders, configured_providers
 from .storage import ArticleStore
 
@@ -186,9 +187,9 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             raise HTTPException(404, "找不到这篇文章。")
         return page
 
-    def _demo_response(segment: dict) -> FileResponse:
+    def _demo_file(segment: dict) -> Path:
         try:
-            wav = demo_audio.wav_for(segment["text"])
+            return demo_audio.wav_for(segment["text"])
         except DemoUnavailable as error:
             raise HTTPException(503, str(error)) from error
         except ImportError as error:
@@ -197,15 +198,42 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         except Exception as error:
             _LOGGER.exception("Could not synthesize demo for segment %s", segment["id"])
             raise HTTPException(500, "生成示范音失败。请查看本机服务日志后重试。") from error
+
+    def _demo_response(segment: dict, track: str | None = None) -> FileResponse:
+        wav = _demo_file(segment)
+        if track is not None and wav.stem != track:
+            raise HTTPException(409, "示范音已更新，请重新播放。")
         return FileResponse(wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+    @lru_cache(maxsize=128)
+    def _aligned_demo(wav: Path, text: str) -> list[dict]:
+        return demo_word_timings(wav, text, providers.asr)
 
     @api.get("/api/articles/{article_id}/versions/{version_id}/sentences/{sentence_id}/demo")
     def sentence_demo(article_id: int, version_id: int, sentence_id: int, store: Store) -> FileResponse:
         return _demo_response(_get_sentence(get_article(article_id, store, version_id), sentence_id))
 
     @api.get("/api/articles/{article_id}/versions/{version_id}/retry-segments/{segment_id}/demo")
-    def retry_segment_demo(article_id: int, version_id: int, segment_id: int, store: Store) -> FileResponse:
-        return _demo_response(_get_retry_segment(get_article(article_id, store, version_id), segment_id))
+    def retry_segment_demo(article_id: int, version_id: int, segment_id: int, store: Store,
+                           track: str | None = None) -> FileResponse:
+        return _demo_response(_get_retry_segment(get_article(article_id, store, version_id), segment_id), track)
+
+    @api.get("/api/articles/{article_id}/versions/{version_id}/retry-segments/{segment_id}/demo-track")
+    def retry_segment_demo_track(article_id: int, version_id: int, segment_id: int, store: Store,
+                                 timings: bool = True) -> dict:
+        segment = _get_retry_segment(get_article(article_id, store, version_id), segment_id)
+        wav = _demo_file(segment)
+        audio_url = api.url_path_for("retry_segment_demo", article_id=article_id, version_id=version_id,
+                                     segment_id=segment_id)
+        words = []
+        if timings:
+            try:
+                words = _aligned_demo(wav, segment["text"])
+            except (AsrUnavailable, RecordingError):
+                pass
+            except Exception:
+                _LOGGER.exception("Could not align demonstration for segment %s", segment_id)
+        return {"audio_url": f"{audio_url}?track={wav.stem}", "words": words}
 
     async def _save_reading(store: Store, version: dict, file: FormUpload,
                             retry: SentenceRetry | None = None) -> dict:
