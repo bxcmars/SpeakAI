@@ -16,6 +16,7 @@ from starlette.datastructures import UploadFile as FormUpload
 from starlette.formparsers import MultiPartException, MultiPartParser
 
 from .asr import MAX_BYTES, AsrUnavailable, RecordingError, clip_recording, clip_recording_samples
+from .comparison import compare_readings
 from .demo import DemoUnavailable
 from .imports import MAX_IMPORT_BYTES, ArticleImportError, preview_document
 from .reading import ReadingAttempts, SentenceRetry
@@ -233,6 +234,18 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         if report is None:
             raise HTTPException(404, "找不到这次朗读。")
         return json.loads(report)
+
+    @api.get("/api/articles/{article_id}/history/compare")
+    def compare_practice(article_id: int, store: Store,
+                         baseline_id: Annotated[str, Query(min_length=1, max_length=128)],
+                         candidate_id: Annotated[str, Query(min_length=1, max_length=128)]) -> dict:
+        if baseline_id == candidate_id:
+            raise HTTPException(422, "请选择两条不同的首读记录。")
+        baseline = get_attempt(baseline_id, store)
+        candidate = get_attempt(candidate_id, store)
+        if baseline["article_id"] != article_id or candidate["article_id"] != article_id:
+            raise HTTPException(404, "在这篇文章中找不到所选的朗读。")
+        return compare_readings(baseline, candidate)
 
     def _get_first_attempt(attempt_id: str, store: Store) -> dict:
         report = get_attempt(attempt_id, store)

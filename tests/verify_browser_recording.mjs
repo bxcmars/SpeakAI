@@ -277,9 +277,11 @@ try {
   const newerResponse = await fetch(`${base}/api/attempts`, { method: 'POST', body: anotherRecording });
   assert.equal(newerResponse.status, 201);
   const newer = await newerResponse.json();
+  anotherRecording.set('file', new Blob([readFileSync(firstFixture)], { type: 'audio/wav' }), 'complete-sample.wav');
   const latestResponse = await fetch(`${base}/api/attempts`, { method: 'POST', body: anotherRecording });
   assert.equal(latestResponse.status, 201);
   const latestRecorded = await latestResponse.json();
+  assert.notEqual(newer.duration_seconds, latestRecorded.duration_seconds);
 
   stop(server);
   server = await startServer('restart');
@@ -390,8 +392,46 @@ try {
           !older.textContent.includes('第 1 版') || !older.parentElement.textContent.includes('重读 1 次')) {
         throw new Error('Practice history versions, order or retry counts are wrong');
       }
+      function selectComparison(id, value) {
+        const input = node(id);
+        input.value = value;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      selectComparison('comparison-baseline', ${JSON.stringify(newer.attempt_id)});
+      selectComparison('comparison-candidate', ${JSON.stringify(latestRecorded.attempt_id)});
+      node('compare-practice').click();
+      await ready(() => node('practice-comparison-result').querySelector('table') && !node('compare-practice').disabled);
+      const comparison = node('practice-comparison-result');
+      const rows = comparison.querySelector('table').tBodies[0].rows;
+      const durations = [...rows[0].querySelectorAll('td')].map(cell => cell.textContent);
+      const wordCounts = [...rows[1].querySelectorAll('td')].map(cell => cell.textContent);
+      const expectedDurations = ${JSON.stringify([newer.duration_seconds, latestRecorded.duration_seconds].map(value => value.toFixed(1)))};
+      const expectedCounts = ${JSON.stringify([newer.recognized_words.length, latestRecorded.recognized_words.length].map(String))};
+      if (String(durations) !== String(expectedDurations) || String(wordCounts) !== String(expectedCounts) ||
+          !rows[2].textContent.includes('含停顿')) throw new Error('Comparison metrics do not match the saved reports');
+      const comparisonAudio = [...comparison.querySelectorAll('audio')];
+      const expectedAudio = ${JSON.stringify([newer.audio_url, latestRecorded.audio_url])};
+      for (const [index, recording] of comparisonAudio.entries()) {
+        if (new URL(recording.src).pathname !== expectedAudio[index]) throw new Error('Wrong comparison recording');
+        await recording.play();
+        recording.pause();
+      }
+      if (comparisonAudio.length !== 2) throw new Error('Missing comparison recording');
+      const clipButton = comparison.querySelector('li button');
+      if (!clipButton) throw new Error('Missing a playable excerpt for the comparison fixture');
+      await comparisonAudio[0].play();
+      clipButton.click();
+      await ready(() => {
+        const excerpt = comparison.querySelector('audio[aria-label^="回听"]');
+        return excerpt?.readyState >= 2 && !excerpt.paused && comparisonAudio[0].paused;
+      });
+      selectComparison('comparison-candidate', ${JSON.stringify(first.report.attempt_id)});
+      node('compare-practice').click();
+      await ready(() => comparison.textContent.includes('不同文章版本') && !node('compare-practice').disabled);
+      if (comparison.querySelector('table,audio')) throw new Error('Cross-version comparison exposed misleading figures');
       setTimeout(() => older.click(), 50);
-      return { versions: [2, 2, 1], retryCounts: [0, 0, 1], distinctLabelsForRepeatedVersion: true };
+      return { versions: [2, 2, 1], retryCounts: [0, 0, 1], distinctLabelsForRepeatedVersion: true,
+        comparison: { durations, wordCounts, oldVersionRejected: true, bothRecordingsPlayed: true, inlineExcerptPlayed: true } };
     })()`);
     await waitForPage(`new URL(location.href).searchParams.get('first_attempt_id') ===
       ${JSON.stringify(first.report.attempt_id)} && document.getElementById('status')?.textContent.includes('已打开保存的朗读记录')`,

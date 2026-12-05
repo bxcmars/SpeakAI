@@ -21,6 +21,12 @@
       <p id="practice-history-message" role="status" hidden></p>
       <ul id="practice-history-list"></ul>
       <button id="more-practice-history" type="button" hidden>加载更早的首读</button>
+      <form id="practice-comparison" hidden>
+        <label>基准首读 <select id="comparison-baseline"><option value="">选择基准</option></select></label>
+        <label>对照首读 <select id="comparison-candidate"><option value="">选择对照</option></select></label>
+        <button id="compare-practice" type="submit" disabled>对比首读</button>
+      </form>
+      <section id="practice-comparison-result" aria-label="首读对比结果" aria-live="polite" hidden></section>
     </section>
     <form id="document-form">
       <label>导入文件

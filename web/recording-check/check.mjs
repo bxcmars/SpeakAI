@@ -10,6 +10,10 @@ const retrySentence = byId('retry-sentence');
 const demo = byId('demo');
 const preview = byId('preview');
 const readingDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
+const comparisonForm = byId('practice-comparison');
+const comparisonResult = byId('practice-comparison-result');
+const baselineSelect = byId('comparison-baseline');
+const candidateSelect = byId('comparison-candidate');
 let article;
 let first;
 let retries = [];
@@ -41,10 +45,15 @@ function updateControls() {
   byId('practice-history').hidden = !practiceHistory || Boolean(previousEditor);
   byId('more-practice-history').hidden = practiceHistory?.nextBefore == null;
   byId('more-practice-history').disabled = historyLocked;
-  for (const link of byId('practice-history-list').querySelectorAll('a')) {
+  comparisonForm.hidden = baselineSelect.options.length < 3;
+  baselineSelect.disabled = candidateSelect.disabled = historyLocked;
+  byId('compare-practice').disabled = historyLocked || !baselineSelect.value || !candidateSelect.value
+    || baselineSelect.value === candidateSelect.value;
+  for (const link of byId('practice-history').querySelectorAll('a')) {
     link.tabIndex = historyLocked ? -1 : 0;
     link.setAttribute('aria-disabled', String(historyLocked));
   }
+  for (const button of comparisonResult.querySelectorAll('button')) button.disabled = historyLocked;
   demoSentence.disabled = locked || isRetry;
   retrySentence.disabled = locked;
   byId('choose-retry').disabled = locked || Boolean(previousEditor) || !first || !retrySentence.value;
@@ -124,6 +133,7 @@ function putArticleInList(version) {
 
 function clearPracticeHistory() {
   practiceHistory = undefined;
+  clearPracticeComparison();
   const url = new URL(location.href);
   if (url.searchParams.has('history_article_id')) {
     url.searchParams.delete('history_article_id');
@@ -166,9 +176,13 @@ function appendPracticeReading(parent, articleId, reading) {
   const details = [];
   if (Number.isFinite(reading.duration_seconds)) details.push(`首读 ${reading.duration_seconds.toFixed(1)} 秒`);
   details.push(`重读 ${reading.retry_count} 次`);
-  link.setAttribute('aria-label', `打开第 ${parent.childElementCount + 1} 条首读，${[linkText, ...details].join('，')}`);
+  const order = parent.childElementCount + 1;
+  link.setAttribute('aria-label', `打开第 ${order} 条首读，${[linkText, ...details].join('，')}`);
   item.append(` · ${details.join(' · ')}`);
   parent.append(item);
+  for (const select of [baselineSelect, candidateSelect]) {
+    select.add(new Option(`第 ${order} 条 · ${linkText}`, reading.attempt_id));
+  }
 }
 
 async function loadPracticeHistory(more = false) {
@@ -180,6 +194,8 @@ async function loadPracticeHistory(more = false) {
   if (!more) {
     practiceHistory = { articleId, nextBefore: null };
     list.replaceChildren();
+    baselineSelect.options.length = candidateSelect.options.length = 1;
+    clearPracticeComparison();
     const url = new URL(location.href);
     url.searchParams.set('history_article_id', articleId);
     history.replaceState(null, '', url);
@@ -202,6 +218,79 @@ async function loadPracticeHistory(more = false) {
     pending = false;
     updateControls();
   }
+}
+
+function clearPracticeComparison() {
+  for (const player of comparisonResult.querySelectorAll('audio')) player.pause();
+  comparisonResult.replaceChildren();
+  comparisonResult.hidden = true;
+}
+
+function showPracticeComparison(result) {
+  comparisonResult.replaceChildren();
+  if (!result.comparable) {
+    const messages = {
+      scope: '请选择两次独立的整篇首读。',
+      version: '两次首读使用了不同文章版本。请选择同一版本的两次首读。',
+      assessment: '评测版本不同或缺少记录。请选择相同评测版本的首读。',
+      model: '识别模型或配置记录不同。请选择识别配置一致的首读。',
+      model_unknown: '有首读缺少完整的识别配置记录。请选择两条配置齐全的首读。',
+    };
+    line(comparisonResult, 'p', messages[result.reason]);
+    return;
+  }
+
+  const table = document.createElement('table');
+  line(table, 'caption', '整篇首读对比');
+  const header = table.createTHead().insertRow();
+  for (const label of ['指标', '基准首读', '对照首读']) line(header, 'th', label).scope = 'col';
+  const body = table.createTBody();
+  for (const [key, label, precision] of [
+    ['duration_seconds', '录音时长（秒）', 1], ['recognized_words', '识别词数', 0],
+    ['recognized_wpm', '每分钟识别词数（含停顿）', 1], ['omission_count', '疑似漏读（处）', 0],
+  ]) {
+    const row = body.insertRow();
+    line(row, 'th', label).scope = 'row';
+    for (const reading of [result.baseline, result.candidate]) {
+      const value = reading[key];
+      line(row, 'td', Number.isFinite(value) ? value.toFixed(precision) : '缺少记录');
+    }
+  }
+  comparisonResult.append(table);
+  if (result.baseline.audio_url) audio(comparisonResult, '基准首读录音', result.baseline.audio_url);
+  if (result.candidate.audio_url) audio(comparisonResult, '对照首读录音', result.candidate.audio_url);
+
+  if (!result.omissions?.length) {
+    line(comparisonResult, 'p', result.omissions ? '两次记录均无疑似漏读提示。' : '有首读缺少疑似漏读记录。');
+    return;
+  }
+  const labels = { both: '两次均提示', baseline_only: '仅基准提示', candidate_only: '仅对照提示' };
+  line(comparisonResult, 'h3', '疑似漏读提示');
+  const list = document.createElement('ul');
+  let excerpt;
+  for (const item of result.omissions) {
+    const location = `${item.expected}（原文字符 ${item.start_offset + 1}）`;
+    const detail = line(list, 'li', `${location} · ${labels[item.status]}`);
+    for (const [url, label] of [[item.baseline_audio_url, '回听基准片段'], [item.candidate_audio_url, '回听对照片段']]) {
+      if (url) {
+        detail.append(' ');
+        const button = line(detail, 'button', label);
+        button.type = 'button';
+        button.setAttribute('aria-label', `${label} ${location}`);
+        button.addEventListener('click', async () => {
+          excerpt ??= audio(comparisonResult, label);
+          excerpt.setAttribute('aria-label', `${label} ${location}`);
+          excerpt.src = url;
+          try {
+            await excerpt.play();
+          } catch (error) {
+            if (error.name !== 'AbortError') say('片段播放失败。');
+          }
+        });
+      }
+    }
+  }
+  comparisonResult.append(list);
 }
 
 function audio(parent, label, path) {
@@ -453,8 +542,31 @@ existingArticle.addEventListener('change', () => {
 });
 byId('open-practice-history').addEventListener('click', () => loadPracticeHistory());
 byId('more-practice-history').addEventListener('click', () => loadPracticeHistory(true));
-byId('practice-history-list').addEventListener('click', event => {
+byId('practice-history').addEventListener('click', event => {
   if (event.target.closest('a[aria-disabled="true"]')) event.preventDefault();
+});
+comparisonForm.addEventListener('change', () => {
+  clearPracticeComparison();
+  updateControls();
+});
+comparisonForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!practiceHistory || pending || capture || draft || previousEditor || byId('compare-practice').disabled) return;
+  const query = new URLSearchParams({ baseline_id: baselineSelect.value, candidate_id: candidateSelect.value });
+  pending = true;
+  clearPracticeComparison();
+  comparisonResult.hidden = false;
+  line(comparisonResult, 'p', '正在读取首读对比。');
+  updateControls();
+  try {
+    showPracticeComparison(await api(`/api/articles/${encodeURIComponent(practiceHistory.articleId)}/history/compare?${query}`));
+  } catch (error) {
+    comparisonResult.replaceChildren();
+    line(comparisonResult, 'p', error.message);
+  } finally {
+    pending = false;
+    updateControls();
+  }
 });
 byId('open-article').addEventListener('click', async () => {
   if (pending || capture || draft || !existingArticle.value) return;
