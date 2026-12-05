@@ -1,0 +1,48 @@
+[
+  {
+    "engine": "kokoro",
+    "file": "kokoro/kokoro-v1.0.onnx",
+    "url": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.onnx",
+    "model_card": "https://huggingface.co/hexgrad/Kokoro-82M",
+    "license_note": "Upstream Kokoro-82M model card: Apache-2.0. ONNX export from kokoro-onnx release model-files-v1.1.",
+    "sha256": "beb0d1848dee9a49da392cc3df26958d46cfa35d321edf434f52949153f0df3a"
+  },
+  {
+    "engine": "kokoro",
+    "file": "kokoro/voices-v1.0.bin",
+    "url": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin",
+    "model_card": "https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md",
+    "license_note": "Voice archive from kokoro-onnx release model-files-v1.1. Upstream voice list is in the linked Kokoro-82M repository.",
+    "sha256": "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"
+  },
+  {
+    "engine": "piper",
+    "file": "piper/en_US-ljspeech-medium.onnx",
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/bae641dcb5a608cff81ccaf7ff018baaca1a33e1/en/en_US/ljspeech/medium/en_US-ljspeech-medium.onnx",
+    "model_card": "https://huggingface.co/rhasspy/piper-voices/blob/bae641dcb5a608cff81ccaf7ff018baaca1a33e1/en/en_US/ljspeech/medium/MODEL_CARD",
+    "license_note": "Dataset listed as public domain in the voice card.",
+    "sha256": "6f52a751e2349abe7a76735eb09dc1875298c77ea2342ffd2fef79ff81b87f22"
+  },
+  {
+    "engine": "piper",
+    "file": "piper/en_US-ljspeech-medium.onnx.json",
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/bae641dcb5a608cff81ccaf7ff018baaca1a33e1/en/en_US/ljspeech/medium/en_US-ljspeech-medium.onnx.json",
+    "model_card": "https://huggingface.co/rhasspy/piper-voices/blob/bae641dcb5a608cff81ccaf7ff018baaca1a33e1/en/en_US/ljspeech/medium/MODEL_CARD",
+    "license_note": "Companion model configuration."
+  },
+  {
+    "engine": "piper",
+    "file": "piper/en_GB-alba-medium.onnx",
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/0ca208afc2a2ee102b1e961e72e0a7e4907be3d0/en/en_GB/alba/medium/en_GB-alba-medium.onnx",
+    "model_card": "https://huggingface.co/rhasspy/piper-voices/blob/0ca208afc2a2ee102b1e961e72e0a7e4907be3d0/en/en_GB/alba/medium/MODEL_CARD",
+    "license_note": "Dataset listed under CC BY 4.0 in the voice card.",
+    "sha256": "1f9da809b6da1ef4190bb5dd6cce4f4af803274539e9cf9e0693085150bac3d7"
+  },
+  {
+    "engine": "piper",
+    "file": "piper/en_GB-alba-medium.onnx.json",
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/0ca208afc2a2ee102b1e961e72e0a7e4907be3d0/en/en_GB/alba/medium/en_GB-alba-medium.onnx.json",
+    "model_card": "https://huggingface.co/rhasspy/piper-voices/blob/0ca208afc2a2ee102b1e961e72e0a7e4907be3d0/en/en_GB/alba/medium/MODEL_CARD",
+    "license_note": "Companion model configuration."
+  }
+]

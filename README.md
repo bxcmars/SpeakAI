@@ -11,44 +11,54 @@ SpeakAI 是面向英语学习者的本地文章朗读教练。学生导入自己
 1. 导入短文，核对两句话，播放第一句示范。
 2. 首读故意漏掉第一句的 **aloud**，第二句正常读完。
 3. 查看报告能否标记疑似漏读。点击 **aloud** 应回听到录音中相邻的 **read after**。
-4. 重读第一句，重新打开文章，核对两轮录音都能播放，并比较 **aloud** 的识别结果。
+4. 选择 **aloud** 所在的完整句段重读。重读范围由原文标点划分。重新打开文章，核对两轮录音都能播放，并比较 **aloud** 的识别结果。
 
-这是后续开发的验收目标。当前提交完成仓库准备；模型与应用功能按阶段验证。
+这是朗读主流程的验收目标。当前的 TTS 实验先用同一段短文验证示范语音合成。
 
-## 两人如何开始
+## 当前阶段
 
-两人分别用有仓库访问权限的 GitHub 账号，在各自电脑的**空目录**打开 PowerShell，运行：
+仓库准备的 PR 已合并。已完成核心模型初测，文章库后端在独立分支通过本机验收。应用示范音首选 Kokoro ONNX。两套 ASR 引擎已完成六条真人样例的对照，按本批预设朗读稿计算，faster-whisper 暂为后续主流程首选。R02 的漏读回放和 R06 的扩展回放已通过人工核听。R01 的 `aloud` 误识别与 10 dB 白噪声下的漏检保留为回归样例。声学初测已对照 R02、R06 的人工停顿标注，Silero VAD 检出两处，WebRTC VAD 在本次设置下未检出。句间停顿暂用 Silero。MFA 的 R02、R06 两处 `/f/` 回放通过核听。R07 的 `van` 词首人工选区与 MFA 的音素区间相隔 110 毫秒，HuBERT 的候选帧落在选区内，最高概率类别为 `W`。音素实验先保留可回听证据和人工区间。[TTS 实验指南](experiments/tts/README.md) · [ASR 实验指南](experiments/asr/README.md) · [实践进展记录](docs/progress.md) · [文章库实施计划](docs/superpowers/plans/2026-12-04-article-library.md)
+
+文章库 PR #3 已合并。第 4 阶段的首句示范和 R02、R06 漏读回放均已通过人工核听。真人重练 R08 已关联 R02，重启后两轮录音和报告均能访问。用户确认 R08 原声中的 `aloud after class` 完整清楚，两套本机引擎仍将 `aloud` 转写为 `a lot`。R08 保留为 ASR 误识别回归样例。[本机播放步骤](server/README.md#按句播放示范音) · [首读步骤](server/README.md#上传首读并回听疑似漏词) · [重读步骤](server/README.md#重读原文句段并对照首读) · [重练 PR #6](https://github.com/bxcmars/SpeakAI/pull/6)
+
+浏览器录音验收页已接通首读、试听确认、疑似漏词回放和重练。Windows Edge 使用 R02、R08 模拟麦克风通过了端到端及重启回放验收。真人第三次录音已关联原首读，可作为整句重读回放。该录音的两套 ASR 转写均偏离目标，麦克风输入和转写待复核。[浏览器录音步骤](server/README.md#浏览器录音验收) · [浏览器录音 PR #7](https://github.com/bxcmars/SpeakAI/pull/7)
+
+重读以原版文章中按标点划分的完整句段为范围。网页可以直接选句，也可以从词级提示打开所在句，示范与评测使用同一范围。[按标点重读 PR #8](https://github.com/bxcmars/SpeakAI/pull/8)
+
+用户已确认真人录音与回放验收通过。评测深化阶段已接入本机停顿检测。新报告列出停顿起止时间、时长和上下文回放。R02、R06 的网页显示、逐采样回放及重启复核已通过。[停顿反馈 PR #9](https://github.com/bxcmars/SpeakAI/pull/9)
+
+| 项目 | 验证状态 |
+| --- | --- |
+| 环境与依赖 | `SpeakAI` 使用 Python 3.12.16。`pip check` 通过，Kokoro ONNX 0.6.1 和 Piper TTS 1.8.0 均可导入，ONNX Runtime 可使用 CPU。 |
+| 模型下载 | 已完成。`local/models/tts/` 中的 6 个文件通过复核，4 个二进制文件的 SHA-256 与清单一致，2 个 Piper 配置通过结构校验。 |
+| 样音合成 | Kokoro 和 Piper 均完成完整 CPU 对照。每套保存 16 份 WAV 和 48 次用例计时，覆盖相同文本、口音类别和速度设置。 |
+| 人工核听 | 已完成 16 组单人 A/B 核听。12 组有明确偏好，Kokoro 10 组、Piper 2 组。英式慢速单词及慢速数字、缩写用例保留为复核样例。 |
+
+## 开发环境与协作
+
+在 Windows 的 PyCharm 中选择「打开」，打开包含本 README 的仓库根目录。使用底部 Terminal 的 PowerShell，在仓库根目录核对当前分支、已有改动、远端和提交：
 
 ```powershell
-git clone https://github.com/bxcmars/SpeakAI.git .
 git status -sb
 git remote -v
 git rev-parse HEAD
 ```
 
-默认分支为 `main`。两人核对 `origin` 指向本仓库，并在同一分支比较完整提交号。每阶段从最新 `main` 建一个短分支，提交后发起 Pull Request（PR），由另一人对照验收样例检查并合并。对第一份 PR，克隆后可运行以下命令检出待审版本：
-
-```powershell
-git fetch origin
-git switch --track origin/setup/repository
-git rev-parse HEAD
-```
-
-| 建议分工 | 开发任务 | 交叉验收 |
-| --- | --- | --- |
-| 成员 A | 文章导入、练习界面、录音交互与本地示范合成 | 用 B 提供的录音对照报告，检查问题位置能否回听 |
-| 成员 B | 本地转写、文本对齐、发音声学实验与训练数据存储 | 在另一台 Windows 电脑复现 A 的示范实验和练习流程 |
+1. 开始新阶段时，保留已有改动，从最新 `main` 创建短分支，例如 `codex/tts-benchmark`。已有阶段分支时，在该分支继续。
+2. 按实施顺序运行当前阶段的验收样例。核心模型阶段共用 SpeakAI Conda 环境，按 [TTS 实验指南](experiments/tts/README.md) 或 [ASR 实验指南](experiments/asr/README.md) 运行。朗读主流程阶段从网页入口运行上面的两句样例。
+3. 每次阶段验收执行 `git rev-parse HEAD`，记录提交号、环境、命令、输入、实际输出和待人工核对项。提交前检查 `git status -sb`、`git diff --check` 和下文的忽略规则。
+4. 将短分支推送到 GitHub，向 `main` 发起 PR。说明实际改动、验收命令和结果。复核时检出 PR 对应提交，按同一输入重跑，并记录差异和待验证项。复核通过后合并。
 
 ## 实施顺序
 
 | 阶段 | 通过条件 |
 | --- | --- |
-| 1. 仓库准备 | 两人能获取同一提交，并完成一次分支审阅与合并 |
+| 1. 仓库准备 | 记录仓库基线提交，完成一次短分支 PR 复核与合并 |
 | 2. 核心模型实验 | 先用同一段英语比较 Kokoro ONNX 和 Piper，留下英美声音样音、命令、耗时和盲听记录。随后分别比较 ASR 词时间和音素声学证据 |
-| 3. 环境与文章库 | 按实测选择依赖；队友能启动应用，重启后能打开校正过的文章 |
+| 3. 环境与文章库 | 按实测选择依赖。按说明启动应用，重启后能打开校正过的文章 |
 | 4. 朗读主流程 | 用上面的两句短文跑通示范、录音、疑似漏词回听与重练 |
 | 5. 深化评测 | 验收 TXT、DOCX、文本 PDF，复核词级同步、停顿和音素反馈，记录误报实例 |
-| 6. 历史与交付 | 对比多次练习；在队友电脑断网完成一次新练习，整理源码、PPT 和 3–5 分钟演示视频 |
+| 6. 历史与交付 | 对比多次练习。在同学的 Windows 电脑复现部署，断网完成一次新练习并记录结果。整理源码、PPT 和 3–5 分钟演示视频 |
 
 ## 本机文件
 
@@ -62,5 +72,7 @@ git rev-parse HEAD
 | `local/db/`、`local/cache/` | SQLite 数据库、推理和播放缓存 |
 
 提交前运行 `git status --short` 检查文件清单。可用 `git check-ignore -v -- local/audio/attempt.wav local/models/model.onnx` 验证两条路径的忽略规则，无需下载模型或创建录音。
+
+## 课程交付
 
 第 14–16 周在同一份 Word 周报末尾追加本周进展。每次技术实验记录输入编号、版本、命令、预期与实际结果，保留真实的 AI 交互截图、失败案例和复测证据。最终源码包排除模型与数据。
