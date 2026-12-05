@@ -8,6 +8,7 @@ from itertools import chain
 from math import ceil, floor
 from pathlib import Path
 import re
+from stat import S_ISREG
 from threading import Lock
 from typing import BinaryIO
 from unicodedata import normalize
@@ -25,7 +26,7 @@ class RecordingError(ValueError):
 
 
 class AsrUnavailable(RuntimeError):
-    """The offline ASR files are missing."""
+    """The configured offline ASR engine cannot run."""
 
 
 @dataclass(frozen=True)
@@ -49,11 +50,32 @@ def normalize_token(text: str) -> str:
     return normalize("NFKC", text).casefold().replace("’", "'")
 
 
-def _timed_tokens(text: str, start: float | None = None, end: float | None = None) -> list[Word]:
+def timed_tokens(text: str, start: float | None = None, end: float | None = None) -> list[Word]:
     tokens = TOKEN.findall(text)
     if len(tokens) == 1:
         return [Word(normalize_token(tokens[0]), start, end)]
     return [Word(normalize_token(token)) for token in tokens]
+
+
+def model_asset_stamp(paths: tuple[Path, ...]) -> tuple:
+    stamp = []
+    for path in paths:
+        try:
+            info = path.stat()
+        except OSError as error:
+            raise AsrUnavailable(f"无法读取本机转写文件 {path}。") from error
+        if not S_ISREG(info.st_mode) or info.st_size == 0:
+            raise AsrUnavailable(f"本机转写文件不可用：{path}。")
+        stamp.append((path, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+    return tuple(stamp)
+
+
+def model_asset_hash(path: Path) -> str:
+    try:
+        with path.open("rb") as source:
+            return file_digest(source, "sha256").hexdigest()
+    except OSError as error:
+        raise AsrUnavailable(f"无法读取本机转写文件 {path}。") from error
 
 
 def _container(header: bytes) -> tuple[str, str]:
@@ -140,21 +162,35 @@ class LocalAsr:
         self._model = None
         self._identity = None
 
+    def _assets(self) -> tuple[Path, ...]:
+        required = ("model.bin", "config.json", "tokenizer.json")
+        optional = ("vocabulary.txt", "vocabulary.json", "preprocessor_config.json")
+        available = tuple(name for name in optional if (self.directory / name).is_file())
+        if not any(name.startswith("vocabulary.") for name in available):
+            raise AsrUnavailable(f"缺少本机转写词表 vocabulary.txt 或 vocabulary.json。请检查 {self.directory}。")
+        return tuple(self.directory / name for name in (*required, *available))
+
     def _load(self) -> None:
         from faster_whisper import WhisperModel
 
-        for name in ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt"):
-            if not (self.directory / name).is_file():
-                raise AsrUnavailable(f"缺少本机转写文件 {name}。请检查 {self.directory}。")
-        with (self.directory / "model.bin").open("rb") as weights:
-            digest = file_digest(weights, "sha256").hexdigest()
+        files = self._assets()
+        before = model_asset_stamp(files)
+        assets = {path.name: model_asset_hash(path) for path in files}
+        try:
+            model = WhisperModel(str(self.directory), device="cpu", compute_type="float32",
+                                 cpu_threads=4, local_files_only=True)
+        except (OSError, ValueError, RuntimeError) as error:
+            raise AsrUnavailable(f"无法加载 faster-whisper 模型，请检查 {self.directory} 中的 CTranslate2 文件。") from error
+        if model_asset_stamp(self._assets()) != before:
+            raise AsrUnavailable("faster-whisper 文件在加载期间发生变动，请等待文件准备完成后重试。")
         self._identity = {
             "engine": "faster-whisper", "version": version("faster-whisper"),
-            "ctranslate2": version("ctranslate2"), "weights_sha256": digest,
-            "model": "base.en", "device": "cpu", "compute_type": "float32", "beam_size": 5,
+            "ctranslate2": version("ctranslate2"), "weights_sha256": assets["model.bin"], "assets_sha256": assets,
+            "model": self.directory.name.removeprefix("faster-whisper-"),
+            "device": "cpu", "compute_type": "float32", "beam_size": 5, "threads": 4,
+            "language": "en", "word_timing": "faster_whisper_word_timestamps",
         }
-        self._model = WhisperModel(str(self.directory), device="cpu", compute_type="float32",
-                                   cpu_threads=4, local_files_only=True)
+        self._model = model
 
     def transcribe(self, wav: Path) -> Transcription:
         samples = read_pcm_samples(wav)
@@ -171,9 +207,9 @@ class LocalAsr:
         for segment in segments:
             if segment.words:
                 for word in segment.words:
-                    words.extend(_timed_tokens(word.word, float(word.start), float(word.end)))
+                    words.extend(timed_tokens(word.word, float(word.start), float(word.end)))
             else:
-                words.extend(_timed_tokens(segment.text))
+                words.extend(timed_tokens(segment.text))
         if not words:
             raise RecordingError("未检测到可转写的英语，请回听原录音后重录。")
         text = " ".join(segment.text.strip() for segment in segments)

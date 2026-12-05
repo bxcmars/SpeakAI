@@ -17,6 +17,46 @@ Invoke-RestMethod 'http://127.0.0.1:8765/api/health'
 
 数据库默认位于 `local/db/speakai.sqlite3`。启动前可设置 `SPEAKAI_DB_PATH` 使用另一数据库，例如本地测试文件。打开 PowerShell 后可用 `-Port` 参数选择端口。
 
+## 更换本机语音模型
+
+默认语音识别使用 faster-whisper。已有 whisper.cpp Windows CPU CLI 和对应 GGML 权重时，在启动服务的 PowerShell 中切换。服务重启后，新的录音报告会标出实际使用的引擎与模型。
+
+```powershell
+conda activate SpeakAI
+$env:SPEAKAI_ASR_ENGINE = 'whisper.cpp'
+.\scripts\start-local.ps1
+```
+
+可在启动前用以下环境变量指定已经准备好的本机文件。相对路径按项目根目录解释。建议将一份新权重放在独立目录，再修改路径并重启。
+
+| 变量 | 含义与默认值 |
+| --- | --- |
+| `SPEAKAI_ASR_ENGINE` | `faster-whisper` 或 `whisper.cpp` |
+| `SPEAKAI_ASR_MODEL` | faster-whisper 使用 CTranslate2 模型目录 `local/models/asr/faster-whisper-base.en`，含权重、配置、tokenizer 和词表。whisper.cpp 使用 `local/models/asr/ggml-base.en.bin` |
+| `SPEAKAI_ASR_CLI` | whisper.cpp 的 CLI，默认为 `local/tools/asr/b5907/Release/whisper-cli.exe`。随发行包提供的 DLL 保持在原目录 |
+| `SPEAKAI_KOKORO_DIR` | Kokoro ONNX 权重和音色文件目录，默认为 `local/models/tts/kokoro` |
+
+切回 faster-whisper 时，先停止当前服务。在原来的 PowerShell 中执行下面的命令，再启动服务。下一份新录音应显示 `faster-whisper / base.en`。
+
+```powershell
+$env:SPEAKAI_ASR_ENGINE = 'faster-whisper'
+$env:SPEAKAI_ASR_MODEL = $null
+.\scripts\start-local.ps1
+```
+
+ASR、示范音和停顿分析分别由 `server/speech.py` 组合。ASR 输入为 16 kHz 单声道 PCM WAV，输出转写、可选词时间和模型标识。词时间统一用秒，缺乏可靠位置时保留转写及整段回放。示范音提供可播放的 WAV，音色和权重变动会更新缓存标识。停顿分析读取同一 PCM 和可用词锚点，使用独立的本机设置。音素诊断的候选方法仍在实验中。
+
+浏览器能比较首读疑似漏读和重练的识别状态。跨模型重练会标出识别模型变更，避免把转写差异直接解读为朗读变化。比较方案时，在相同人工参考和同一 PCM 下分别查看识别错误率、可用词时间覆盖率和处理时间。发音诊断走独立人工标注与误报验证。
+
+云端增强属于可选的未来接入方案。若采用云端，使用同一输入输出约定及验收样例，发送录音前由用户授权，凭证只从后端本机配置读取。
+
+使用已有 R02、R08 复跑 Windows 端到端换模。脚本在隔离数据库中依次使用两套本机 ASR，复核旧报告、原声、重读关联和示范缓存。
+
+```powershell
+$shell = (Get-Process -Id $PID).Path
+python -B tests/verify_model_switch.py $shell
+```
+
 ## 保存后重启验收
 
 在第二个 PowerShell 保存两句样例，随后改一个词生成新版本。

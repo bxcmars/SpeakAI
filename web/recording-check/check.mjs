@@ -315,6 +315,17 @@ function prepareRetry(segment) {
   byId('record').focus();
 }
 
+function showRecognizer(parent, report) {
+  const name = [report.asr?.engine, report.asr?.model].filter(Boolean).join(' / ');
+  if (name) line(parent, 'p', `识别模型 ${name}`);
+}
+
+function recognizerChanged(firstModel, nextModel) {
+  const fields = ['engine', 'version', 'ctranslate2', 'weights_sha256', 'cli_sha256', 'assets_sha256', 'runtime_sha256'];
+  return fields.some(key => firstModel?.[key] != null && nextModel?.[key] != null
+    && JSON.stringify(firstModel[key]) !== JSON.stringify(nextModel[key]));
+}
+
 function showReports() {
   const firstReport = byId('first-report');
   const retryReports = byId('retry-reports');
@@ -325,6 +336,7 @@ function showReports() {
   if (!first) return;
 
   line(firstReport, 'h3', '首读');
+  showRecognizer(firstReport, first);
   line(firstReport, 'p', `转写：${first.transcript}`);
   showWordPlayback(firstReport, first, article.body, '完整首读');
   if (first.findings.length === 0) line(firstReport, 'p', '未标出疑似漏读。可在上方直接选择要重读的句子。');
@@ -345,6 +357,10 @@ function showReports() {
   const statuses = { matched: '匹配', suspected_omission: '疑似漏读', unconfirmed: '未确认' };
   for (const [index, retry] of retries.entries()) {
     line(retryReports, 'h3', `重练 ${index + 1}`);
+    showRecognizer(retryReports, retry);
+    if (recognizerChanged(retry.first_asr ?? first.asr, retry.asr)) {
+      line(retryReports, 'p', '这次重读的识别模型和首读不同。转写变化也可能来自模型。');
+    }
     line(retryReports, 'p', `转写：${retry.transcript}`);
     for (const comparison of retry.comparison) {
       line(retryReports, 'p', `${comparison.expected}：首读疑似漏读，重练${statuses[comparison.retry_status]}`);

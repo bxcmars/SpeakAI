@@ -11,8 +11,8 @@ from typing import BinaryIO
 from unicodedata import category
 from uuid import uuid4
 
-from .asr import LocalAsr, RATE, RecordingError, TOKEN, Word, normalize_token, save_recording
-from .pauses import analyze_pauses
+from .asr import RATE, RecordingError, TOKEN, Word, normalize_token, save_recording
+from .speech import PauseAnalyzer, Transcriber
 from .storage import ArticleStore
 
 _TAIL_SECONDS = 0.30
@@ -203,9 +203,10 @@ def _compare_omissions(first: dict, reference: list[ReferenceWord], matched: dic
 
 
 class ReadingAttempts:
-    def __init__(self, local: Path):
+    def __init__(self, local: Path, asr: Transcriber, pauses: PauseAnalyzer):
         self._directory = local / "audio" / "attempts"
-        self._asr = LocalAsr(local / "models" / "asr" / "faster-whisper-base.en")
+        self._asr = asr
+        self._pauses = pauses
 
     def audio_path(self, attempt_id: str) -> Path:
         return self._directory / attempt_id / "reading.wav"
@@ -229,7 +230,7 @@ class ReadingAttempts:
             locations = {id(word): (position, reference[position].sentence_id) for position, word in matched.items()}
             anchors = [(*locations.get(id(word), (None, None)), word) for word in result.words]
             try:
-                pause_analysis = analyze_pauses(staging / "reading.wav", anchors, url)
+                pause_analysis = self._pauses(staging / "reading.wav", anchors, url)
             except Exception:
                 _LOGGER.exception("Pause analysis failed for attempt %s", attempt_id)
                 pause_analysis = {"status": "unavailable", "pauses": []}

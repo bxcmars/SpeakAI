@@ -42,13 +42,14 @@ def request(port, method, path, body=None, headers=None, expected=200):
 
 
 @contextmanager
-def start(shell, run, label):
+def start(shell, run, label, *, overrides=None):
     with socket.socket() as visitor:
         visitor.bind(("127.0.0.1", 0))
         port = visitor.getsockname()[1]
     environment = dict(os.environ, SPEAKAI_LOCAL_DIR=str(run / "data"), PYTHONIOENCODING="utf-8")
     environment["SPEAKAI_DB_PATH"] = str(run / "data/db/pauses.sqlite3")
     environment["Path"] = str(Path(sys.executable).parent) + os.pathsep + os.environ["Path"]
+    environment.update(overrides or {})
     with (run / f"{label}.log").open("wb") as output:
         app = subprocess.Popen([shell, "-NoProfile", "-File", str(ROOT / "scripts/start-local.ps1"),
                                 "-Port", str(port)], cwd=ROOT, env=environment, stdout=output, stderr=subprocess.STDOUT)

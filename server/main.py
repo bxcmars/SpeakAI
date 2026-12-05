@@ -16,9 +16,10 @@ from starlette.datastructures import UploadFile as FormUpload
 from starlette.formparsers import MultiPartException, MultiPartParser
 
 from .asr import MAX_BYTES, AsrUnavailable, RecordingError, clip_recording, clip_recording_samples
-from .demo import DemoAudio, DemoUnavailable
+from .demo import DemoUnavailable
 from .imports import MAX_IMPORT_BYTES, ArticleImportError, preview_document
 from .reading import ReadingAttempts, SentenceRetry
+from .speech import SpeechProviders, configured_providers
 from .storage import ArticleStore
 
 
@@ -114,9 +115,11 @@ def _get_retry_segment(version: dict, segment_id: int) -> dict:
     return segment
 
 
-def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DIR) -> FastAPI:
-    demo_audio = DemoAudio(local_directory / "models/tts/kokoro", local_directory / "audio/demo")
-    attempts = ReadingAttempts(local_directory)
+def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DIR,
+               providers: SpeechProviders | None = None) -> FastAPI:
+    providers = providers or configured_providers(local_directory, os.environ)
+    demo_audio = providers.demo
+    attempts = ReadingAttempts(local_directory, providers.asr, providers.pauses)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):

@@ -62,7 +62,11 @@ const port = await freePort();
 const base = `http://127.0.0.1:${port}`;
 async function startServer(label) {
   const child = launch(shell, ['-NoProfile', '-File', join(root, 'scripts/start-local.ps1'), '-Port', String(port)],
-    `${label}.log`, { ...process.env, SPEAKAI_LOCAL_DIR: data, SPEAKAI_DB_PATH: database, PYTHONIOENCODING: 'utf-8' });
+    `${label}.log`, {
+      ...process.env, SPEAKAI_LOCAL_DIR: data, SPEAKAI_DB_PATH: database, PYTHONIOENCODING: 'utf-8',
+      SPEAKAI_ASR_ENGINE: 'faster-whisper', SPEAKAI_ASR_MODEL: join(data, 'models/asr/faster-whisper-base.en'),
+      SPEAKAI_KOKORO_DIR: join(data, 'models/tts/kokoro'),
+    });
   try {
     await until(async () => (await fetch(`${base}/api/health`).catch(() => null))?.ok, 'service health');
     return child;
@@ -203,6 +207,9 @@ try {
     const type = (await fetch(node('preview').src)).headers.get('content-type');
     node('submit').click();
     await status('已保存整篇首读录音和报告');
+    if (!node('first-report').textContent.includes('识别模型 faster-whisper / base.en')) {
+      throw new Error('First-reading report did not show its recognizer');
+    }
     const id = new URL(location.href).searchParams.get('first_attempt_id');
     const report = await (await fetch('/api/attempts/' + id)).json();
     return { report, type, url: location.href, importFormats: ['TXT', 'DOCX', 'PDF'], skippedPdfPages: [2] };
@@ -236,6 +243,9 @@ try {
     const type = (await fetch(node('preview').src)).headers.get('content-type');
     node('submit').click();
     await status('已保存重读录音和报告');
+    if (!node('retry-reports').textContent.includes('识别模型 faster-whisper / base.en')) {
+      throw new Error('Retry report did not show its recognizer');
+    }
     const id = new URL(location.href).searchParams.get('first_attempt_id');
     const reports = await (await fetch('/api/attempts/' + id + '/retries')).json();
     return { reports, type, url: location.href };
