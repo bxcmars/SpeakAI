@@ -3,19 +3,23 @@
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import json
+from itertools import groupby
 import logging
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import BinaryIO
+from unicodedata import category
 from uuid import uuid4
 
-from .asr import LocalAsr, RecordingError, TOKEN, Word, normalize_token, save_recording
+from .asr import LocalAsr, RATE, RecordingError, TOKEN, Word, normalize_token, save_recording
 from .pauses import analyze_pauses
 from .storage import ArticleStore
 
 _TAIL_SECONDS = 0.30
 _NEXT_SENTENCE_GUARD = 0.10
 _MAX_PAUSE_PADDING = 0.50
+_WORD_REPLAY_PADDING = 0.60
+_COMPOUND_MAX_GAP = 0.20
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -48,7 +52,7 @@ def _reference(version: dict) -> list[ReferenceWord]:
     return words
 
 
-def _align(reference: list[ReferenceWord], spoken: tuple[Word, ...]) -> tuple[dict[int, Word], list[int]]:
+def _align(reference: list[ReferenceWord], spoken: tuple[Word, ...]) -> tuple[dict[int, Word], list[int], dict[int, int]]:
     target = [normalize_token(word.text) for word in reference]
     costs = [list(range(len(spoken) + 1))]
     for i, expected in enumerate(target, start=1):
@@ -71,7 +75,74 @@ def _align(reference: list[ReferenceWord], spoken: tuple[Word, ...]) -> tuple[di
             i -= 1
         else:
             j -= 1
-    return matched, omitted[::-1]
+    return matched, omitted[::-1], _stable_match_positions(target, spoken, costs)
+
+
+def _stable_match_positions(target: list[str], spoken: tuple[Word, ...], costs: list[list[int]]) -> dict[int, int]:
+    # Follow every optimal path so repeats do not get assigned to an arbitrary occurrence.
+    pending = [(len(target), len(spoken))]
+    visited = set(pending)
+    choices = [set() for _ in target]
+    while pending:
+        i, j = pending.pop()
+        predecessors = []
+        cost = costs[i][j]
+        if i and j:
+            equal = target[i - 1] == spoken[j - 1].text
+            if cost == costs[i - 1][j - 1] + (not equal):
+                choices[i - 1].add(j - 1 if equal else None)
+                predecessors.append((i - 1, j - 1))
+        if i and cost == costs[i - 1][j] + 1:
+            choices[i - 1].add(None)
+            predecessors.append((i - 1, j))
+        if j and cost == costs[i][j - 1] + 1:
+            predecessors.append((i, j - 1))
+        for previous in predecessors:
+            if previous not in visited:
+                visited.add(previous)
+                pending.append(previous)
+    return {index: next(iter(options)) for index, options in enumerate(choices)
+            if len(options) == 1 and None not in options}
+
+
+def _word_timings(body: str, reference: list[ReferenceWord], spoken: tuple[Word, ...], stable: dict[int, int],
+                  duration: float, url: str) -> list[dict]:
+    timings = []
+    last_end = 0.0
+    for word_id, group in groupby(enumerate(reference), key=lambda item: item[1].word_id):
+        parts = list(group)
+        cursor = last_end
+        previous = None
+        for index, _ in parts:
+            position = stable.get(index)
+            if position is None:
+                break
+            word = spoken[position]
+            if not word.has_interval(duration) or word.start < cursor:
+                break
+            if previous is not None and (position != previous + 1 or word.start > cursor + _COMPOUND_MAX_GAP):
+                break
+            previous = position
+            cursor = word.end
+        else:
+            start = spoken[stable[parts[0][0]]].start
+            start_offset, end_offset = parts[0][1].start, parts[-1][1].end
+            # The tokenizer can stop inside a decomposed character. Keep it as plain text.
+            if ((start_offset and category(body[start_offset - 1]).startswith("M"))
+                    or (end_offset < len(body) and category(body[end_offset]).startswith("M"))):
+                continue
+            timings.append({
+                "word_id": word_id, "text": body[start_offset:end_offset],
+                "start_offset": start_offset, "end_offset": end_offset,
+                "start_seconds": start, "end_seconds": cursor,
+                "context": {
+                    "start_sample": round(max(0.0, start - _WORD_REPLAY_PADDING) * RATE),
+                    "end_sample": round(min(duration, cursor + _WORD_REPLAY_PADDING) * RATE),
+                },
+                "audio_url": f"{url}/words/{word_id}/audio",
+            })
+            last_end = cursor
+    return timings
 
 
 def _context(index: int, reference: list[ReferenceWord], matched: dict[int, Word], duration: float) -> dict | None:
@@ -154,7 +225,7 @@ class ReadingAttempts:
             staging = Path(directory)
             duration = save_recording(recording, staging)
             result = self._asr.transcribe(staging / "reading.wav")
-            matched, omitted = _align(reference, result.words)
+            matched, omitted, stable = _align(reference, result.words)
             locations = {id(word): (position, reference[position].sentence_id) for position, word in matched.items()}
             anchors = [(*locations.get(id(word), (None, None)), word) for word in result.words]
             try:
@@ -180,6 +251,7 @@ class ReadingAttempts:
                 "duration_seconds": duration, "asr": result.engine, "assessment_version": 1,
                 "transcript": result.text, "recognized_words": [asdict(word) for word in result.words],
                 "audio_url": f"{url}/audio", "findings": findings, "pause_analysis": pause_analysis,
+                "word_timings": _word_timings(version["body"], reference, result.words, stable, duration, url),
             }
             first_attempt_id = None
             if retry is not None:
@@ -191,13 +263,13 @@ class ReadingAttempts:
                 if retry.by_punctuation:
                     segment_id = retry.sentence["id"]
                     demo_path = f"retry-segments/{segment_id}"
-                    report.update(retry_segment_id=segment_id, start_offset=retry.sentence["start"],
-                                  end_offset=retry.sentence["end"])
+                    report["retry_segment_id"] = segment_id
                 report.update({
                     "first_attempt_id": first_attempt_id, "first_audio_url": first["audio_url"],
                     "first_scope": first["scope"], "first_asr": first["asr"],
                     "first_assessment_version": first["assessment_version"],
                     "sentence_id": sentence_id, "sentence_text": retry.sentence["text"],
+                    "start_offset": retry.sentence["start"], "end_offset": retry.sentence["end"],
                     "demo_audio_url": f"{article_url}/{demo_path}/demo",
                     "comparison": _compare_omissions(first, reference, matched, omitted, duration),
                 })

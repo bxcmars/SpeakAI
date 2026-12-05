@@ -45,8 +45,15 @@ class SentenceRetryTests(unittest.TestCase):
                 self.assertEqual((retry["start_offset"], retry["end_offset"]), (span["start"], span["end"]))
                 self.assertEqual(retry["findings"], [])
                 self.assertEqual(retry["comparison"][0]["retry_status"], "matched")
+                self.assertEqual([word["text"] for word in retry["word_timings"]],
+                                 ["I", "usually", "read", "aloud", "after", "class"])
                 self.assertEqual(retry["demo_audio_url"],
                                  f"{article_url}/versions/{article['version_id']}/retry-segments/{span['id']}/demo")
+                later = article["retry_segments"][1]
+                status, retry = post_audio(port, f"{path}?retry_segment_id={later['id']}", {}, recording_fixture())
+                self.assertEqual(status, 201)
+                self.assertEqual([word["text"] for word in retry["word_timings"]], ["It", "helps", "me", "notice", "the", "words", "I", "miss"])
+                self.assertEqual(retry["word_timings"][0]["start_offset"], later["start"])
 
     def test_links_independent_recordings_to_the_first_reading_and_its_sentence(self):
         with TemporaryDirectory() as folder:

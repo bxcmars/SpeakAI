@@ -29,7 +29,7 @@ function updateControls() {
   demoSentence.disabled = locked || isRetry;
   retrySentence.disabled = locked;
   byId('choose-retry').disabled = locked || !first || !retrySentence.value;
-  for (const button of document.querySelectorAll('#first-report button')) button.disabled = locked;
+  for (const button of document.querySelectorAll('#first-report button, #retry-reports button')) button.disabled = locked;
   byId('record').disabled = locked || !target;
   byId('record').textContent = isRetry ? '开始重读录音' : '开始录音';
   byId('return-first').hidden = !isRetry;
@@ -125,10 +125,82 @@ function audio(parent, label, path) {
   const element = document.createElement('audio');
   element.controls = true;
   element.preload = 'none';
-  element.src = path;
+  if (path) element.src = path;
   element.setAttribute('aria-label', label);
   parent.append(element);
   return element;
+}
+
+function showWordPlayback(parent, report, source, label, offset = 0) {
+  const recording = audio(parent, label, report.audio_url);
+  const original = line(parent, 'p', source);
+  original.dataset.wordPlayback = '';
+  original.style.whiteSpace = 'pre-wrap';
+  if (!report.word_timings?.length) {
+    line(parent, 'p', '本次录音没有可同步的词时间。');
+    return;
+  }
+  line(parent, 'p', '播放完整录音时按估计词时间高亮。点击词语可回听附近的原声。');
+  const clip = audio(parent, '词语原声片段');
+  clip.hidden = true;
+  const characters = Array.from(source);
+  const timed = [];
+  let selected;
+  let active;
+  let frame;
+  let cursor = 0;
+  original.replaceChildren();
+  for (const item of report.word_timings) {
+    const start = item.start_offset - offset;
+    const end = item.end_offset - offset;
+    original.append(characters.slice(cursor, start).join(''));
+    const button = line(original, 'button', characters.slice(start, end).join(''));
+    button.type = 'button';
+    button.setAttribute('aria-label', `回听 ${item.text}`);
+    const entry = { item, button };
+    timed.push(entry);
+    button.addEventListener('click', async () => {
+      recording.pause();
+      selected = entry;
+      clip.setAttribute('aria-label', `回听 ${item.text} 的原声片段`);
+      clip.src = item.audio_url;
+      clip.hidden = false;
+      try {
+        await clip.play();
+      } catch (error) {
+        if (error.name !== 'AbortError') say('词语原声片段播放失败，请重试。');
+      }
+    });
+    cursor = end;
+  }
+  original.append(characters.slice(cursor).join(''));
+
+  function highlight() {
+    const time = recording.currentTime;
+    const next = !clip.paused ? selected : recording.paused || recording.ended ? undefined
+      : timed.find(({ item }) => item.start_seconds <= time && time < item.end_seconds);
+    if (active === next) return;
+    if (active) {
+      active.button.textContent = active.item.text;
+      active.button.removeAttribute('aria-current');
+    }
+    if (next) {
+      next.button.replaceChildren();
+      line(next.button, 'mark', next.item.text);
+      next.button.setAttribute('aria-current', 'true');
+    }
+    active = next;
+  }
+
+  function sync() {
+    cancelAnimationFrame(frame);
+    if (!recording.isConnected) return;
+    highlight();
+    if (!recording.paused && !recording.ended) frame = requestAnimationFrame(sync);
+  }
+
+  for (const event of ['play', 'pause', 'seeked', 'ended']) recording.addEventListener(event, sync);
+  for (const event of ['play', 'pause', 'ended', 'emptied']) clip.addEventListener(event, sync);
 }
 
 function showPauses(parent, report) {
@@ -163,6 +235,7 @@ function prepareRetry(segment) {
 function showReports() {
   const firstReport = byId('first-report');
   const retryReports = byId('retry-reports');
+  for (const player of document.querySelectorAll('#first-report audio, #retry-reports audio')) player.pause();
   firstReport.replaceChildren();
   retryReports.replaceChildren();
   byId('reports').hidden = !first;
@@ -170,7 +243,7 @@ function showReports() {
 
   line(firstReport, 'h3', '首读');
   line(firstReport, 'p', `转写：${first.transcript}`);
-  audio(firstReport, '完整首读', first.audio_url);
+  showWordPlayback(firstReport, first, article.body, '完整首读');
   if (first.findings.length === 0) line(firstReport, 'p', '未标出疑似漏读。可在上方直接选择要重读的句子。');
   for (const finding of first.findings) {
     const wording = finding.context?.text ? ` · 回放 ${finding.context.text}` : '';
@@ -189,12 +262,11 @@ function showReports() {
   const statuses = { matched: '匹配', suspected_omission: '疑似漏读', unconfirmed: '未确认' };
   for (const [index, retry] of retries.entries()) {
     line(retryReports, 'h3', `重练 ${index + 1}`);
-    line(retryReports, 'p', retry.sentence_text);
     line(retryReports, 'p', `转写：${retry.transcript}`);
     for (const comparison of retry.comparison) {
       line(retryReports, 'p', `${comparison.expected}：首读疑似漏读，重练${statuses[comparison.retry_status]}`);
     }
-    audio(retryReports, `重练 ${index + 1} 录音`, retry.audio_url);
+    showWordPlayback(retryReports, retry, retry.sentence_text, `重练 ${index + 1} 录音`, retry.start_offset);
     for (const finding of retry.findings) {
       const context = finding.context?.text ? ` · 回放 ${finding.context.text}` : '';
       line(retryReports, 'p', `重读疑似漏读 ${finding.expected}${context}`);
@@ -329,7 +401,15 @@ byId('submit').addEventListener('click', async () => {
 });
 
 document.addEventListener('play', event => {
-  if ((capture || (pending && !draft)) && event.target instanceof HTMLAudioElement) event.target.pause();
+  const player = event.target;
+  if (!(player instanceof HTMLAudioElement) || player.paused) return;
+  if (capture || (pending && !draft)) {
+    player.pause();
+    return;
+  }
+  for (const other of document.querySelectorAll('audio')) {
+    if (other !== player) other.pause();
+  }
 }, true);
 window.addEventListener('pagehide', event => {
   capture?.close();

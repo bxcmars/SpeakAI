@@ -188,7 +188,7 @@ try {
     node('choose-retry').click();
     await status('已选重读句');
     if (node('target-text').textContent !== 'It helps me notice the words I miss.') throw new Error('Manual retry did not change to the second segment');
-    document.querySelector('#first-report button').click();
+    document.querySelector('#first-report button[aria-label^="重读完整句段"]').click();
     await status('已选重读句');
     if (node('target-text').textContent !== 'I usually read aloud after class,') throw new Error('Finding retry target was not the full comma-delimited clause');
     if (!node('demo-sentence').disabled) throw new Error('Retry demo selection was not locked to the target sentence');
@@ -214,6 +214,9 @@ try {
   assert.equal(attempt.sentence_id, finding.sentence_id);
   assert.equal(attempt.retry_segment_id, 0);
   assert.equal(attempt.sentence_text, 'I usually read aloud after class,');
+  assert.ok(attempt.word_timings.length > 0);
+  assert.ok(attempt.word_timings.every(word => attempt.start_offset <= word.start_offset
+    && word.end_offset <= attempt.end_offset));
 
   stop(server);
   server = await startServer('restart');
@@ -230,14 +233,66 @@ try {
       await player.play();
       player.pause();
     }
+    const full = document.querySelector('audio[aria-label="完整首读"]');
+    const firstText = document.querySelector('#first-report [data-word-playback]');
+    const retryText = document.querySelector('#retry-reports [data-word-playback]');
+    if (firstText.textContent !== 'I usually read aloud after class, It helps me notice the words I miss.' ||
+        retryText.textContent !== 'I usually read aloud after class,') throw new Error('Original wording changed');
+    const readButton = firstText.querySelector('button[aria-label="回听 read"]');
+    if (!readButton || firstText.querySelector('button[aria-label="回听 aloud"]')) throw new Error('Unexpected timed words');
+    const word = ${JSON.stringify(first.report.word_timings.find(word => word.text === 'read'))};
+    full.currentTime = word.start_seconds + (word.end_seconds - word.start_seconds) / 4;
+    await full.play();
+    await ready(() => readButton.querySelector('mark') && !full.seeking);
+    full.pause();
+    await ready(() => !firstText.querySelector('mark'));
+    readButton.click();
+    const clip = document.querySelector('#first-report audio[aria-label="回听 read 的原声片段"]');
+    await ready(() => !clip.paused && clip.readyState >= 2 && readButton.querySelector('mark'));
+    if (new URL(clip.src).pathname !== word.audio_url) throw new Error('Wrong word replay URL');
+    if (Math.abs(clip.duration - (word.context.end_sample - word.context.start_sample) / 16000) > 0.001) {
+      throw new Error('Wrong word replay length');
+    }
+    await full.play();
+    await ready(() => clip.paused);
+    const later = ${JSON.stringify(first.report.word_timings.find(word => word.text === 'notice'))};
+    const laterButton = firstText.querySelector('button[aria-label="回听 notice"]');
+    full.currentTime = later.start_seconds + (later.end_seconds - later.start_seconds) / 4;
+    await ready(() => laterButton.querySelector('mark') && !full.seeking);
+    const retryWord = retryText.querySelector('button[aria-label="回听 read"]');
+    retryWord.click();
+    const retryClip = document.querySelector('#retry-reports audio[aria-label="回听 read 的原声片段"]');
+    await ready(() => full.paused && !firstText.querySelector('mark') && retryWord.querySelector('mark') && !retryClip.paused);
+    const omission = document.querySelector('audio[aria-label="aloud 相邻录音"]');
+    await omission.play();
+    await ready(() => retryClip.paused && !retryText.querySelector('mark'));
+    omission.pause();
     const audioCount = document.querySelectorAll('#reports audio').length;
     node('return-first').click();
     if (node('target-title').textContent !== '整篇首读' || new URL(location.href).searchParams.has('retry_segment_id')) {
       throw new Error('Explicit switch did not clear the retry target');
     }
-    return { audioCount, restoredRetry: true };
+    return { audioCount, restoredRetry: true,
+      wordPlayback: { text: word.text, replaySeconds: clip.duration, exclusiveAudio: true } };
   })()`));
   assert.ok(reopened.audioCount >= 3);
+  const word = first.report.word_timings.find(item => item.text === 'read');
+  const getWav = async path => {
+    const response = await fetch(base + path);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'), 'audio/wav');
+    const bytes = Buffer.from(await response.arrayBuffer());
+    assert.equal(bytes.toString('ascii', 36, 40), 'data');
+    assert.equal(bytes.readUInt32LE(24), 16_000);
+    return bytes;
+  };
+  const fullWav = await getWav(first.report.audio_url);
+  const wordWav = await getWav(word.audio_url);
+  const { start_sample, end_sample } = word.context;
+  assert.deepEqual(wordWav.subarray(44), fullWav.subarray(44 + start_sample * 2, 44 + end_sample * 2));
+  const evidence = join(run, 'R02-read-context.wav');
+  writeFileSync(evidence, wordWav);
+  reopened.wordPlayback.evidence = evidence;
   const result = { commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), base,
     fixtures: [basename(firstFixture), basename(retryFixture)], first, retry, reopened };
   const output = join(run, 'acceptance.json');

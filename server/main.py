@@ -263,6 +263,14 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             raise HTTPException(404, "找不到这处停顿回放。")
         return _excerpt_audio(attempt_id, pause["context"])
 
+    @api.get("/api/attempts/{attempt_id}/words/{word_id}/audio")
+    def word_audio(attempt_id: str, word_id: int, store: Store) -> Response:
+        report = get_attempt(attempt_id, store)
+        word = next((item for item in report.get("word_timings", []) if item["word_id"] == word_id), None)
+        if word is None:
+            raise HTTPException(404, "这个词没有可回放的时间位置。")
+        return _excerpt_audio(attempt_id, word["context"])
+
     return api
 
 

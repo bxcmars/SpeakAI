@@ -91,6 +91,10 @@ class FirstReadingApiTests(unittest.TestCase):
             self.assertEqual((finding["kind"], finding["expected"], finding["word_id"]),
                              ("suspected_omission", "aloud", expected["id"]))
             self.assertEqual(finding["context"], {"start_seconds": 1.0, "end_seconds": 2.4, "text": "read after"})
+            timing = next(item for item in reading["word_timings"] if item["text"] == "read")
+            self.assertNotIn("aloud", [item["text"] for item in reading["word_timings"]])
+            self.assertEqual((timing["start_seconds"], timing["end_seconds"]), (1.0, 1.4))
+            self.assertEqual(first["body"][timing["start_offset"]:timing["end_offset"]], "read")
         with running_server(self.database, local_directory=self.local, factory=factory) as port:
             self.assertEqual(request(port, "GET", f"/api/attempts/{reading['attempt_id']}"), (200, reading))
             status, headers, full = raw_request(port, "GET", reading["audio_url"])
@@ -105,6 +109,15 @@ class FirstReadingApiTests(unittest.TestCase):
                 self.assertEqual(replay.readframes(replay.getnframes()), original.readframes(last_sample - first_sample))
             saved = self.local / "audio" / "attempts" / reading["attempt_id"] / "original.wav"
             self.assertEqual(saved.read_bytes(), sample)
+            status, _, word_clip = raw_request(port, "GET", timing["audio_url"])
+            self.assertEqual(status, 200)
+            with wave.open(BytesIO(full)) as original, wave.open(BytesIO(word_clip)) as replay:
+                rate = original.getframerate()
+                original.setpos(round(0.4 * rate))
+                self.assertEqual(replay.getnframes(), round(1.6 * rate))
+                self.assertEqual(replay.readframes(replay.getnframes()), original.readframes(replay.getnframes()))
+            absent = f"/api/attempts/{reading['attempt_id']}/words/{finding['word_id']}/audio"
+            self.assertEqual(raw_request(port, "GET", absent)[0], 404)
 
     def test_rejects_bad_audio_wrong_version_and_missing_model(self):
         with running_server(self.database, local_directory=self.local) as port:
@@ -142,7 +155,7 @@ class OmissionContextTests(unittest.TestCase):
         reference = [ReferenceWord(index, sentence, text, 0, len(text)) for index, (sentence, text) in enumerate(
             ((1, "first"), (2, "skipped"), (2, "sentence"), (3, "last")),
         )]
-        matched, omitted = _align(reference, (Word("first", 0.1, 0.6), Word("last", 1.5, 1.8)))
+        matched, omitted, _ = _align(reference, (Word("first", 0.1, 0.6), Word("last", 1.5, 1.8)))
         self.assertEqual(omitted, [1, 2])
         for index in omitted:
             self.assertEqual(_context(index, reference, matched, 2.0),
@@ -156,7 +169,61 @@ class OmissionContextTests(unittest.TestCase):
             ((1, "read"), (1, "aloud"), (1, "after"), (1, "class"), (2, "it")),
         )]
         spoken = (Word("read", 1.6, 2.22), Word("after", 2.22, 2.76), Word("class", 2.76, 3.40), Word("it", 4.28, 4.30))
-        matched, omitted = _align(reference, spoken)
+        matched, omitted, _ = _align(reference, spoken)
         self.assertEqual(omitted, [1])
         self.assertEqual(_context(1, reference, matched, 8.0),
                          {"start_seconds": 1.6, "end_seconds": 4.18, "text": "read after"})
+
+
+class WordTimingTests(unittest.TestCase):
+    def test_ambiguous_repetitions_do_not_get_word_timings(self):
+        from server.asr import Word
+        from server.reading import ReferenceWord, _align
+
+        for expected, actual in ((("go", "go", "home"), ("go", "home")),
+                                 (("go", "home"), ("go", "go", "home"))):
+            reference = [ReferenceWord(index, 0, text, 0, len(text)) for index, text in enumerate(expected)]
+            spoken = tuple(Word(text, index, index + 0.4) for index, text in enumerate(actual))
+            _, _, stable = _align(reference, spoken)
+            self.assertEqual(stable, {len(expected) - 1: len(actual) - 1})
+
+    def test_requires_valid_ordered_intervals_for_each_part_of_a_word(self):
+        from server.asr import Word
+        from server.reading import _align, _reference, _word_timings
+        from server.text import article_segments
+
+        body = "🙂 Re-enter at 3.5, then stop there."
+        segments = [{"id": index, "kind": kind, "start": start, "end": end, "text": body[start:end]}
+                    for index, (kind, start, end) in enumerate(article_segments(body))]
+        reference = _reference({"segments": segments})
+        recognized = (Word("re", 0.1, 0.2), Word("enter", 0.2, 0.7), Word("at", 0.6, 0.9),
+                      Word("3", 0.9, 1.0), Word("5"), Word("then", 1.3, 1.5),
+                      Word("stop", 1.5, 1.5), Word("there", 1.6, 3.0))
+        _, _, stable = _align(reference, recognized)
+        timings = _word_timings(body, reference, recognized, stable, 2.0, "/test")
+        self.assertEqual([(word["text"], word["start_offset"], word["end_offset"]) for word in timings],
+                         [("Re-enter", 2, 10), ("then", 19, 23)])
+        self.assertEqual([(word["start_seconds"], word["end_seconds"]) for word in timings], [(0.1, 0.7), (1.3, 1.5)])
+        self.assertEqual([(word["context"]["start_sample"], word["context"]["end_sample"]) for word in timings],
+                         [(0, 20_800), (11_200, 32_000)])
+
+    def test_compound_cannot_span_intervening_speech_or_a_long_gap(self):
+        from server.asr import Word
+        from server.reading import ReferenceWord, _align, _word_timings
+
+        reference = [ReferenceWord(1, 0, "re", 0, 2), ReferenceWord(1, 0, "enter", 3, 8)]
+        first = Word("re", 0.1, 0.2)
+        for spoken in ((first, Word("uh", 0.2, 0.3), Word("enter", 0.3, 0.5)),
+                       (first, Word("enter", 2.0, 2.4))):
+            _, _, stable = _align(reference, spoken)
+            self.assertEqual(_word_timings("re-enter", reference, spoken, stable, 3.0, "/test"), [])
+
+    def test_keeps_decomposed_characters_outside_partial_word_buttons(self):
+        from server.asr import Word
+        from server.reading import ReferenceWord, _word_timings
+
+        body = "Cafe\u0301 opens."
+        reference = [ReferenceWord(1, 0, "Cafe", 0, 4), ReferenceWord(2, 0, "opens", 6, 11)]
+        spoken = (Word("cafe", 0.1, 0.4), Word("opens", 0.5, 0.9))
+        timings = _word_timings(body, reference, spoken, {0: 0, 1: 1}, 1.0, "/test")
+        self.assertEqual([word["text"] for word in timings], ["opens"])
