@@ -252,6 +252,25 @@ try {
   assert.ok(attempt.word_timings.every(word => attempt.start_offset <= word.start_offset
     && word.end_offset <= attempt.end_offset));
 
+  const articlePath = `${base}/api/articles/${first.report.article_id}`;
+  const originalVersion = await (await fetch(`${articlePath}?version_id=${first.report.version_id}`)).json();
+  const editResponse = await fetch(`${articlePath}/versions`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: originalVersion.title, body: originalVersion.body.replace('class', 'school') }),
+  });
+  assert.equal(editResponse.status, 201);
+  const revised = await editResponse.json();
+  const anotherRecording = new FormData();
+  anotherRecording.set('article_id', revised.article_id);
+  anotherRecording.set('version_id', revised.version_id);
+  anotherRecording.set('file', await (await fetch(base + first.report.audio_url)).blob(), 'reading.wav');
+  const newerResponse = await fetch(`${base}/api/attempts`, { method: 'POST', body: anotherRecording });
+  assert.equal(newerResponse.status, 201);
+  const newer = await newerResponse.json();
+  const latestResponse = await fetch(`${base}/api/attempts`, { method: 'POST', body: anotherRecording });
+  assert.equal(latestResponse.status, 201);
+  const latestRecorded = await latestResponse.json();
+
   stop(server);
   server = await startServer('restart');
   const reopened = await browserPage('reopened-browser', retry.url, retryFixture, evaluate => evaluate(`(async () => {
@@ -329,6 +348,64 @@ try {
       wordPlayback: { text: word.text, replaySeconds: clip.duration, exclusiveAudio: true } };
   })()`));
   assert.ok(reopened.audioCount >= 3);
+  const history = await browserPage('history-browser', pageUrl, retryFixture, async evaluate => {
+    const waitForPage = (condition, label) => until(async () => {
+      try {
+        return await evaluate(condition);
+      } catch (error) {
+        if (error.message.includes('Execution context was destroyed')) return false;
+        throw error;
+      }
+    }, label);
+    const beforeOpening = await evaluate(`(async () => {
+      ${helpers}
+      await ready(() => !node('existing-article').disabled && node('existing-article').options.length > 1);
+      const select = node('existing-article');
+      select.value = ${JSON.stringify(`${revised.article_id}:${revised.version_id}`)};
+      select.dispatchEvent(new Event('change'));
+      node('open-practice-history').click();
+      await ready(() => node('practice-history-list').querySelectorAll('a').length === 3);
+      if (node('practice-history').hidden || !node('recording-panel').hidden) {
+        throw new Error('Practice history should be available directly from the article picker');
+      }
+      const [latest, second, older] = node('practice-history-list').querySelectorAll('a');
+      const latestUrl = new URL(latest.href);
+      const secondUrl = new URL(second.href);
+      const olderUrl = new URL(older.href);
+      if (latestUrl.searchParams.get('first_attempt_id') !== ${JSON.stringify(latestRecorded.attempt_id)} ||
+          !latest.textContent.includes('第 2 版') || !latest.parentElement.textContent.includes('重读 0 次') ||
+          secondUrl.searchParams.get('first_attempt_id') !== ${JSON.stringify(newer.attempt_id)} ||
+          !second.textContent.includes('第 2 版') || latest.getAttribute('aria-label') === second.getAttribute('aria-label') ||
+          olderUrl.searchParams.get('first_attempt_id') !== ${JSON.stringify(first.report.attempt_id)} ||
+          !older.textContent.includes('第 1 版') || !older.parentElement.textContent.includes('重读 1 次')) {
+        throw new Error('Practice history versions, order or retry counts are wrong');
+      }
+      setTimeout(() => older.click(), 50);
+      return { versions: [2, 2, 1], retryCounts: [0, 0, 1], distinctLabelsForRepeatedVersion: true };
+    })()`);
+    await waitForPage(`new URL(location.href).searchParams.get('first_attempt_id') ===
+      ${JSON.stringify(first.report.attempt_id)} && document.getElementById('status')?.textContent.includes('已打开保存的朗读记录')`,
+    'historical report navigation');
+    await evaluate(`(async () => {
+      const text = document.getElementById('article-form').elements.body.value;
+      if (text !== ${JSON.stringify(correctedArticle)}) throw new Error('History reopened the latest article instead of the original version');
+      for (const label of ['完整首读', '重练 1 录音']) {
+        const player = document.querySelector('audio[aria-label="' + label + '"]');
+        await player.play();
+        player.pause();
+      }
+      const fields = new FormData();
+      fields.set('file', await (await fetch(${JSON.stringify(attempt.audio_url)})).blob(), 'retry.wav');
+      const saved = await fetch(${JSON.stringify(`/api/attempts/${first.report.attempt_id}/retries?retry_segment_id=0`)},
+        { method: 'POST', body: fields });
+      if (saved.status !== 201) throw new Error('Could not save a new retry before returning to history');
+      setTimeout(() => window.history.back(), 50);
+    })()`);
+    await waitForPage(`new URL(location.href).searchParams.has('history_article_id') &&
+      document.querySelector('#practice-history-list li:last-child')?.textContent.includes('重读 2 次')`,
+    'updated history when navigating back');
+    return { ...beforeOpening, originalAndRetryPlayable: true, refreshedRetryCountAfterBack: 2 };
+  });
   const word = first.report.word_timings.find(item => item.text === 'read');
   const getWav = async path => {
     const response = await fetch(base + path);
@@ -347,13 +424,13 @@ try {
   writeFileSync(evidence, wordWav);
   reopened.wordPlayback.evidence = evidence;
   const result = { commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), base,
-    fixtures: [basename(firstFixture), basename(retryFixture)], first, retry, reopened };
+    fixtures: [basename(firstFixture), basename(retryFixture)], first, retry, reopened, history };
   const output = join(run, 'acceptance.json');
   writeFileSync(output, JSON.stringify(result, null, 2));
   console.log(JSON.stringify({ browser: first.browserVersion, importFormats: first.importFormats,
     skippedPdfPages: first.skippedPdfPages, firstMime: first.type, retryMime: retry.type,
     firstTranscript: first.report.transcript, finding: finding.context, retryTranscript: attempt.transcript,
-    retryComparison: attempt.comparison, reopened, output }, null, 2));
+    retryComparison: attempt.comparison, reopened, history, output }, null, 2));
 } finally {
   stop(server);
 }

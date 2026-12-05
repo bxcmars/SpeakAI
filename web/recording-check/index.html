@@ -15,6 +15,13 @@
       </select>
     </label>
     <button id="open-article" type="button" disabled>打开文章</button>
+    <button id="open-practice-history" type="button" disabled>查看练习历史</button>
+    <section id="practice-history" aria-labelledby="practice-history-title" hidden>
+      <h2 id="practice-history-title">练习历史</h2>
+      <p id="practice-history-message" role="status" hidden></p>
+      <ul id="practice-history-list"></ul>
+      <button id="more-practice-history" type="button" hidden>加载更早的首读</button>
+    </section>
     <form id="document-form">
       <label>导入文件
         <input type="file" id="document-file" name="file" accept=".txt,.docx,.pdf" required>

@@ -9,6 +9,7 @@ const demoSentence = byId('demo-sentence');
 const retrySentence = byId('retry-sentence');
 const demo = byId('demo');
 const preview = byId('preview');
+const readingDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' });
 let article;
 let first;
 let retries = [];
@@ -17,6 +18,7 @@ let capture;
 let draft;
 let previewUrl;
 let previousEditor;
+let practiceHistory;
 let pending = false;
 
 function say(message) {
@@ -34,6 +36,15 @@ function updateControls() {
   byId('document-hint').hidden = !previousEditor;
   existingArticle.disabled = locked;
   byId('open-article').disabled = locked || !existingArticle.value;
+  const historyLocked = locked || Boolean(previousEditor);
+  byId('open-practice-history').disabled = historyLocked || !existingArticle.value;
+  byId('practice-history').hidden = !practiceHistory || Boolean(previousEditor);
+  byId('more-practice-history').hidden = practiceHistory?.nextBefore == null;
+  byId('more-practice-history').disabled = historyLocked;
+  for (const link of byId('practice-history-list').querySelectorAll('a')) {
+    link.tabIndex = historyLocked ? -1 : 0;
+    link.setAttribute('aria-disabled', String(historyLocked));
+  }
   demoSentence.disabled = locked || isRetry;
   retrySentence.disabled = locked;
   byId('choose-retry').disabled = locked || Boolean(previousEditor) || !first || !retrySentence.value;
@@ -111,8 +122,18 @@ function putArticleInList(version) {
   existingArticle.append(option);
 }
 
+function clearPracticeHistory() {
+  practiceHistory = undefined;
+  const url = new URL(location.href);
+  if (url.searchParams.has('history_article_id')) {
+    url.searchParams.delete('history_article_id');
+    history.replaceState(null, '', url);
+  }
+}
+
 function openArticle(version) {
   previousEditor = undefined;
+  clearPracticeHistory();
   documentFile.value = '';
   first = undefined;
   retries = [];
@@ -129,6 +150,58 @@ function line(parent, name, text) {
   element.textContent = text;
   parent.append(element);
   return element;
+}
+
+function appendPracticeReading(parent, articleId, reading) {
+  const item = document.createElement('li');
+  const url = new URL(location.pathname, location.origin);
+  url.searchParams.set('article_id', articleId);
+  url.searchParams.set('version_id', reading.version_id);
+  url.searchParams.set('first_attempt_id', reading.attempt_id);
+  const time = Date.parse(reading.created_at);
+  const title = `${reading.title}（第 ${reading.version} 版）`;
+  const linkText = Number.isFinite(time) ? `${title} · ${readingDate.format(time)}` : title;
+  const link = line(item, 'a', linkText);
+  link.href = url.href;
+  const details = [];
+  if (Number.isFinite(reading.duration_seconds)) details.push(`首读 ${reading.duration_seconds.toFixed(1)} 秒`);
+  details.push(`重读 ${reading.retry_count} 次`);
+  link.setAttribute('aria-label', `打开第 ${parent.childElementCount + 1} 条首读，${[linkText, ...details].join('，')}`);
+  item.append(` · ${details.join(' · ')}`);
+  parent.append(item);
+}
+
+async function loadPracticeHistory(more = false) {
+  const [articleId] = existingArticle.value.split(':');
+  if (pending || capture || draft || previousEditor || !articleId) return;
+  if (more && (practiceHistory?.articleId !== articleId || practiceHistory.nextBefore == null)) return;
+  const list = byId('practice-history-list');
+  const message = byId('practice-history-message');
+  if (!more) {
+    practiceHistory = { articleId, nextBefore: null };
+    list.replaceChildren();
+    const url = new URL(location.href);
+    url.searchParams.set('history_article_id', articleId);
+    history.replaceState(null, '', url);
+  }
+  pending = true;
+  updateControls();
+  message.hidden = false;
+  message.textContent = '正在读取练习历史。';
+  try {
+    const path = `/api/articles/${encodeURIComponent(articleId)}/history`;
+    const before = more ? `?before=${practiceHistory.nextBefore}` : '';
+    const page = await api(path + before);
+    for (const reading of page.attempts) appendPracticeReading(list, articleId, reading);
+    practiceHistory.nextBefore = page.next_before;
+    message.hidden = list.childElementCount > 0;
+    message.textContent = message.hidden ? '' : '这篇文章还没有已保存的首读。';
+  } catch (error) {
+    message.textContent = error.message;
+  } finally {
+    pending = false;
+    updateControls();
+  }
 }
 
 function audio(parent, label, path) {
@@ -358,7 +431,15 @@ form.addEventListener('submit', async event => {
   }
 });
 
-existingArticle.addEventListener('change', updateControls);
+existingArticle.addEventListener('change', () => {
+  clearPracticeHistory();
+  updateControls();
+});
+byId('open-practice-history').addEventListener('click', () => loadPracticeHistory());
+byId('more-practice-history').addEventListener('click', () => loadPracticeHistory(true));
+byId('practice-history-list').addEventListener('click', event => {
+  if (event.target.closest('a[aria-disabled="true"]')) event.preventDefault();
+});
 byId('open-article').addEventListener('click', async () => {
   if (pending || capture || draft || !existingArticle.value) return;
   const [articleId, versionId] = existingArticle.value.split(':');
@@ -436,6 +517,7 @@ byId('submit').addEventListener('click', async () => {
     const isRetry = Boolean(target.firstAttemptId);
     const submitted = await uploadRecording(draft, target);
     clearDraft();
+    clearPracticeHistory();
     if (isRetry) retries.push(submitted);
     else {
       first = submitted;
@@ -467,9 +549,13 @@ window.addEventListener('pagehide', event => {
   capture?.close();
   if (!event.persisted && previewUrl) URL.revokeObjectURL(previewUrl);
 });
+window.addEventListener('pageshow', event => {
+  if (event.persisted && practiceHistory && !byId('practice-history').hidden) loadPracticeHistory();
+});
 
 const url = new URL(location.href);
 const savedId = url.searchParams.get('first_attempt_id');
+const historyArticleId = url.searchParams.get('history_article_id');
 pending = true;
 updateControls();
 try {
@@ -504,4 +590,11 @@ try {
 } finally {
   pending = false;
   updateControls();
+}
+if (historyArticleId) {
+  const option = [...existingArticle.options].find(item => item.value.startsWith(`${historyArticleId}:`));
+  if (option) {
+    if (!existingArticle.value.startsWith(`${historyArticleId}:`)) existingArticle.value = option.value;
+    await loadPracticeHistory();
+  }
 }

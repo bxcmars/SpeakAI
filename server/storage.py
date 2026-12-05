@@ -44,8 +44,11 @@ CREATE TABLE IF NOT EXISTS attempt_retries (
     attempt_id TEXT PRIMARY KEY REFERENCES attempts(id),
     first_attempt_id TEXT NOT NULL REFERENCES attempts(id)
 );
+CREATE INDEX IF NOT EXISTS attempts_by_version ON attempts(version_id);
 CREATE INDEX IF NOT EXISTS retries_by_first_attempt ON attempt_retries(first_attempt_id);
 """
+
+_HISTORY_PAGE_SIZE = 20
 
 
 def _article_text(title: str, body: str) -> tuple[str, str]:
@@ -150,6 +153,34 @@ class ArticleStore:
                 (first_attempt_id,),
             )
             return [row["report"] for row in rows]
+
+    def list_first_readings(self, article_id: int, before: int | None) -> dict | None:
+        with closing(self._connect()) as db:
+            if db.execute("SELECT 1 FROM articles WHERE id = ?", (article_id,)).fetchone() is None:
+                return None
+            rows = db.execute(
+                """
+                SELECT a.rowid AS cursor, a.id AS attempt_id, v.id AS version_id, v.version, v.title,
+                       json_extract(a.report, '$.created_at') AS created_at,
+                       json_extract(a.report, '$.duration_seconds') AS duration_seconds,
+                       (SELECT COUNT(*) FROM attempt_retries WHERE first_attempt_id = a.id) AS retry_count
+                FROM article_versions v
+                JOIN attempts a ON a.version_id = v.id
+                WHERE v.article_id = ?
+                  AND (? IS NULL OR a.rowid < ?)
+                  AND NOT EXISTS (SELECT 1 FROM attempt_retries WHERE attempt_id = a.id)
+                ORDER BY a.rowid DESC
+                LIMIT ?
+                """,
+                (article_id, before, before, _HISTORY_PAGE_SIZE + 1),
+            ).fetchall()
+        summaries = []
+        for row in rows[:_HISTORY_PAGE_SIZE]:
+            summary = dict(row)
+            summary.pop("cursor")
+            summaries.append(summary)
+        next_before = rows[_HISTORY_PAGE_SIZE - 1]["cursor"] if len(rows) > _HISTORY_PAGE_SIZE else None
+        return {"attempts": summaries, "next_before": next_before}
 
     def _insert_version(
         self, db: sqlite3.Connection, article_id: int, version: int, title: str, body: str,

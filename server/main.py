@@ -7,7 +7,7 @@ import os
 from pathlib import Path, PureWindowsPath
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
@@ -172,6 +172,14 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         if version is None:
             raise HTTPException(404, "找不到这篇文章或指定的版本。")
         return version
+
+    @api.get("/api/articles/{article_id}/history")
+    def practice_history(article_id: int, store: Store,
+                         before: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None) -> dict:
+        page = store.list_first_readings(article_id, before)
+        if page is None:
+            raise HTTPException(404, "找不到这篇文章。")
+        return page
 
     def _demo_response(segment: dict) -> FileResponse:
         try:
