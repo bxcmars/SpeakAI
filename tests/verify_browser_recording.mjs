@@ -171,7 +171,7 @@ try {
     node('preview').pause();
     const type = (await fetch(node('preview').src)).headers.get('content-type');
     node('submit').click();
-    await status('已保存录音和报告');
+    await status('已保存整篇首读录音和报告');
     const id = new URL(location.href).searchParams.get('first_attempt_id');
     const report = await (await fetch('/api/attempts/' + id)).json();
     return { report, type, url: location.href };
@@ -193,6 +193,7 @@ try {
     if (node('target-text').textContent !== 'I usually read aloud after class,') throw new Error('Finding retry target was not the full comma-delimited clause');
     if (!node('demo-sentence').disabled) throw new Error('Retry demo selection was not locked to the target sentence');
     if (!node('demo').getAttribute('src').endsWith('/retry-segments/0/demo')) throw new Error('Retry demo does not use the selected punctuation scope');
+    if (new URL(location.href).searchParams.get('retry_segment_id') !== '0') throw new Error('Retry target missing from bookmark');
     node('record').click();
     await status('正在录音');
     await wait(7500);
@@ -200,10 +201,10 @@ try {
     await status('请先试听，再提交');
     const type = (await fetch(node('preview').src)).headers.get('content-type');
     node('submit').click();
-    await status('已保存录音和报告');
+    await status('已保存重读录音和报告');
     const id = new URL(location.href).searchParams.get('first_attempt_id');
     const reports = await (await fetch('/api/attempts/' + id + '/retries')).json();
-    return { reports, type };
+    return { reports, type, url: location.href };
   })()`));
   assert.match(retry.type, /^audio\//);
   assert.equal(retry.reports.length, 1);
@@ -216,16 +217,25 @@ try {
 
   stop(server);
   server = await startServer('restart');
-  const reopened = await browserPage('reopened-browser', first.url, retryFixture, evaluate => evaluate(`(async () => {
+  const reopened = await browserPage('reopened-browser', retry.url, retryFixture, evaluate => evaluate(`(async () => {
     ${helpers}
     await status('已打开保存的朗读记录');
+    if (node('target-title').textContent !== '重读目标句子' || node('target-text').textContent !== 'I usually read aloud after class,') {
+      throw new Error('Saved retry target did not survive reopening');
+    }
+    if (node('record').textContent !== '开始重读录音') throw new Error('Recording mode is not explicit');
     for (const label of ['完整首读', 'aloud 相邻录音', '重练 1 录音']) {
       const player = document.querySelector('audio[aria-label="' + label + '"]');
       if (!player) throw new Error('Missing ' + label);
       await player.play();
       player.pause();
     }
-    return { audioCount: document.querySelectorAll('#reports audio').length };
+    const audioCount = document.querySelectorAll('#reports audio').length;
+    node('return-first').click();
+    if (node('target-title').textContent !== '整篇首读' || new URL(location.href).searchParams.has('retry_segment_id')) {
+      throw new Error('Explicit switch did not clear the retry target');
+    }
+    return { audioCount, restoredRetry: true };
   })()`));
   assert.ok(reopened.audioCount >= 3);
   const result = { commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), base,

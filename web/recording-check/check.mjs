@@ -22,18 +22,23 @@ function say(message) {
 
 function updateControls() {
   const locked = pending || Boolean(capture || draft);
+  const isRetry = Boolean(target?.firstAttemptId);
   for (const input of form.elements) input.disabled = locked;
   existingArticle.disabled = locked;
   byId('open-article').disabled = locked || !existingArticle.value;
-  demoSentence.disabled = locked || Boolean(target?.firstAttemptId);
+  demoSentence.disabled = locked || isRetry;
   retrySentence.disabled = locked;
   byId('choose-retry').disabled = locked || !first || !retrySentence.value;
   for (const button of document.querySelectorAll('#first-report button')) button.disabled = locked;
   byId('record').disabled = locked || !target;
+  byId('record').textContent = isRetry ? '开始重读录音' : '开始录音';
+  byId('return-first').hidden = !isRetry;
+  byId('return-first').disabled = locked;
   byId('stop').disabled = !capture || capture.state === 'inactive';
   byId('pause').disabled = byId('stop').disabled;
   byId('pause').textContent = capture?.state === 'paused' ? '继续' : '暂停';
   byId('submit').disabled = pending || !draft;
+  byId('submit').textContent = isRetry ? '提交重读录音' : '提交录音';
   byId('discard').disabled = pending || !draft;
 }
 
@@ -78,12 +83,14 @@ function setArticle(version) {
   selectTarget();
 }
 
-function rememberFirst() {
+function rememberReading() {
   const url = new URL(location.href);
   url.searchParams.set('article_id', article.article_id);
   url.searchParams.set('version_id', article.version_id);
   if (first) url.searchParams.set('first_attempt_id', first.attempt_id);
   else url.searchParams.delete('first_attempt_id');
+  if (target?.firstAttemptId) url.searchParams.set('retry_segment_id', target.retrySegmentId);
+  else url.searchParams.delete('retry_segment_id');
   history.replaceState(null, '', url);
 }
 
@@ -102,7 +109,7 @@ function openArticle(version) {
   setArticle(version);
   putArticleInList(version);
   existingArticle.value = `${version.article_id}:${version.version_id}`;
-  rememberFirst();
+  rememberReading();
   showReports();
   say('文章已打开。可以播放首句示范或开始首读。');
 }
@@ -127,6 +134,7 @@ function audio(parent, label, path) {
 function prepareRetry(segment) {
   if (pending || capture || draft || !segment) return;
   selectTarget(segment);
+  rememberReading();
   say('已选重读句。可以先听示范，再读完整句段。');
   byId('record').focus();
 }
@@ -225,6 +233,12 @@ byId('choose-retry').addEventListener('click', () => {
   if (!retrySentence.value) return;
   prepareRetry(article.retry_segments.find(segment => String(segment.id) === retrySentence.value));
 });
+byId('return-first').addEventListener('click', () => {
+  if (pending || capture || draft || !target?.firstAttemptId) return;
+  selectTarget();
+  rememberReading();
+  say('已切换到整篇首读。');
+});
 byId('record').addEventListener('click', async () => {
   if (pending || capture || draft || !target) return;
   pending = true;
@@ -272,16 +286,17 @@ byId('submit').addEventListener('click', async () => {
   updateControls();
   say('正在本机转写。');
   try {
+    const isRetry = Boolean(target.firstAttemptId);
     const submitted = await uploadRecording(draft, target);
     clearDraft();
-    if (target.firstAttemptId) retries.push(submitted);
+    if (isRetry) retries.push(submitted);
     else {
       first = submitted;
       retries = [];
-      rememberFirst();
+      rememberReading();
     }
     showReports();
-    say('已保存录音和报告。');
+    say(isRetry ? '已保存重读录音和报告。' : '已保存整篇首读录音和报告。');
   } catch (error) {
     say(error.message);
   } finally {
@@ -312,8 +327,18 @@ try {
     setArticle(version);
     putArticleInList(version);
     existingArticle.value = `${version.article_id}:${version.version_id}`;
+    const savedSegmentId = url.searchParams.get('retry_segment_id');
+    if (savedSegmentId !== null) {
+      const savedSegment = version.retry_segments.find(item => String(item.id) === savedSegmentId);
+      if (savedSegment) selectTarget(savedSegment);
+      else {
+        target = undefined;
+        byId('target-title').textContent = '请选择重读句子';
+        byId('target-text').textContent = '';
+      }
+    }
     showReports();
-    say('已打开保存的朗读记录。');
+    say(target ? '已打开保存的朗读记录。' : '重读链接中的句子不可用，请在列表重新选择。');
   } else if (url.searchParams.has('article_id') && url.searchParams.has('version_id')) {
     const articleId = encodeURIComponent(url.searchParams.get('article_id'));
     const versionId = encodeURIComponent(url.searchParams.get('version_id'));
