@@ -14,12 +14,14 @@ from time import monotonic
 import unittest
 import wave
 
+from document_fixtures import DOCX_TEXT, PDF_FIRST, PDF_LAST, docx_fixture, pdf_fixture
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = "I usually read aloud after class. It helps me notice the words I miss."
 
 
-def raw_request(port, method, path, body=None, content_type=None, headers=None):
+def raw_request(port, method, path, body=None, content_type=None, headers=None, *, chunked=False):
     if isinstance(body, dict):
         body = json.dumps(body).encode("utf-8")
         content_type = "application/json"
@@ -28,7 +30,7 @@ def raw_request(port, method, path, body=None, content_type=None, headers=None):
         headers["Content-Type"] = content_type
     connection = HTTPConnection("127.0.0.1", port, timeout=5)
     try:
-        connection.request(method, path, body=body, headers=headers)
+        connection.request(method, path, body=body, headers=headers, encode_chunked=chunked)
         response = connection.getresponse()
         return response.status, response.headers, response.read()
     finally:
@@ -158,12 +160,88 @@ class ArticleApiTests(unittest.TestCase):
                 (200, {"filename": "lesson.TXT", "text": text}),
             )
             self.assertEqual(request(port, "GET", "/api/articles"), (200, []))
-            self.assertEqual(upload(port, "lesson.pdf", b"Hello")[0], 415)
+            self.assertEqual(upload(port, "lesson.html", b"Hello")[0], 415)
             invalid = upload(port, "broken.txt", b"\xff\xfe")
             empty = upload(port, "empty.txt", b" \r\n")
             self.assertEqual(invalid[0], 422)
             self.assertEqual(empty[0], 422)
             self.assertNotEqual(invalid[1]["detail"], empty[1]["detail"])
+
+    def test_docx_preview_keeps_text_and_tables_in_order_then_saves_corrected_draft(self):
+        with running_server(self.database) as port:
+            status, draft = upload(port, "lesson.DOCX", docx_fixture())
+            self.assertEqual((status, draft), (200, {"filename": "lesson.DOCX", "text": DOCX_TEXT}))
+            hyphen = docx_fixture('''<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                <w:body><w:p><w:r><w:t>well</w:t><w:noBreakHyphen/><w:t>known</w:t>
+                  <w:tab/><w:t>term</w:t></w:r></w:p></w:body></w:document>''')
+            self.assertEqual(upload(port, "hyphen.docx", hyphen),
+                             (200, {"filename": "hyphen.docx", "text": "well\u2011known\tterm"}))
+            self.assertEqual(request(port, "GET", "/api/articles"), (200, []))
+            corrected = draft["text"].replace("\n\nReading\tReview", "").replace("class", "school")
+            status, article = request(port, "POST", "/api/articles", {"title": "Edited draft", "body": corrected})
+            self.assertEqual(status, 201)
+        with running_server(self.database) as port:
+            status, saved = request(port, "GET", f"/api/articles/{article['article_id']}?version_id={article['version_id']}")
+            self.assertEqual((status, saved["body"]), (200, corrected))
+            self.assertEqual([segment["text"] for segment in saved["retry_segments"]],
+                             ["I usually read aloud after school.", PDF_LAST])
+
+    def test_pdf_bounds_decompressed_page_size(self):
+        with running_server(self.database) as port:
+            small_upload = pdf_fixture(" " * (2 * 1024 * 1024 + 1), compressed=True)
+            self.assertLess(len(small_upload), 15_000)
+            status, detail = upload(port, "large-page.pdf", small_upload)
+            self.assertEqual(status, 413)
+            self.assertIn("页面内容过大", detail["detail"])
+
+    def test_pdf_rejects_oversized_embedded_text_instead_of_returning_a_partial_page(self):
+        with running_server(self.database) as port:
+            status, draft = upload(port, "normal-form.pdf", pdf_fixture(PDF_FIRST, form_text=PDF_LAST))
+            self.assertEqual((status, draft), (200, {"filename": "normal-form.pdf", "text": f"{PDF_FIRST}\n{PDF_LAST}"}))
+            contents = pdf_fixture(PDF_FIRST, form_text=" " * (2 * 1024 * 1024 + 1))
+            self.assertEqual(upload(port, "large-form.pdf", contents)[0], 413)
+
+    def test_pdf_previews_text_pages_and_reports_image_only_pages(self):
+        with running_server(self.database) as port:
+            status, draft = upload(port, "book.pdf", pdf_fixture(PDF_FIRST, None, PDF_LAST))
+            self.assertEqual((status, draft),
+                             (200, {"filename": "book.pdf", "text": f"{PDF_FIRST}\n\n{PDF_LAST}", "skipped_pages": [2]}))
+            self.assertEqual(upload(port, "text.PDF", pdf_fixture(PDF_FIRST)),
+                             (200, {"filename": "text.PDF", "text": PDF_FIRST}))
+            status, scan = upload(port, "scan.pdf", pdf_fixture(None))
+            self.assertEqual(status, 422)
+            self.assertIn("扫描", scan["detail"])
+            self.assertEqual(request(port, "GET", "/api/articles"), (200, []))
+
+    def test_invalid_or_oversized_documents_leave_library_unchanged(self):
+        dtd = b'<!DOCTYPE test [<!ENTITY word "expanded">]><document>&word;</document>'
+        with running_server(self.database) as port:
+            for name, contents in (("lesson.docx", b"not a ZIP"), ("dtd.docx", docx_fixture(dtd)),
+                                   ("broken.pdf", b"%PDF-not-a-document")):
+                with self.subTest(name=name):
+                    self.assertEqual(upload(port, name, contents)[0], 422)
+            self.assertEqual(upload(port, "large.txt", b"x" * (10 * 1024 * 1024 + 1))[0], 413)
+            self.assertEqual(request(port, "GET", "/api/articles"), (200, []))
+
+    def test_import_rejects_oversized_request_before_waiting_for_body(self):
+        with running_server(self.database) as port:
+            status, _, _ = raw_request(port, "POST", "/api/imports", b"",
+                                       "multipart/form-data; boundary=oversize-fixture",
+                                       headers={"Content-Length": str(11 * 1024 * 1024)})
+            self.assertEqual(status, 413)
+
+    def test_import_bounds_chunked_uploads_without_content_length(self):
+        def chunks():
+            yield (b'--test\r\nContent-Disposition: form-data; name="file"; filename="large.txt"\r\n'
+                   b'Content-Type: text/plain\r\n\r\n')
+            block = b"x" * (1024 * 1024)
+            yield from (block for _ in range(10))
+            yield b"x" * (64 * 1024)
+            yield b"\r\n--test--\r\n"
+
+        with running_server(self.database) as port:
+            status, _, _ = raw_request(port, "POST", "/api/imports", chunks(), "multipart/form-data; boundary=test", chunked=True)
+            self.assertEqual(status, 413)
 
     def test_versions_belong_to_their_article_and_blank_saves_fail(self):
         with running_server(self.database) as port:

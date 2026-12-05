@@ -7,7 +7,7 @@ import os
 from pathlib import Path, PureWindowsPath
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
@@ -17,13 +17,14 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 
 from .asr import MAX_BYTES, AsrUnavailable, RecordingError, clip_recording, clip_recording_samples
 from .demo import DemoAudio, DemoUnavailable
+from .imports import MAX_IMPORT_BYTES, ArticleImportError, preview_document
 from .reading import ReadingAttempts, SentenceRetry
 from .storage import ArticleStore
 
 
 _DEFAULT_LOCAL_DIR = Path(__file__).resolve().parents[1] / "local"
 _LOGGER = logging.getLogger(__name__)
-_MAX_ATTEMPT_BODY = MAX_BYTES + 64 * 1024
+_MULTIPART_OVERHEAD = 64 * 1024
 
 
 class ArticleInput(BaseModel):
@@ -50,30 +51,42 @@ class _OversizedUpload(MultiPartException):
 
 
 @asynccontextmanager
-async def _attempt_form(request: Request, *id_fields: str):
+async def _upload_form(request: Request, *, file_limit: int, max_fields: int,
+                       wrong_type: str, too_large: str, invalid_form: str):
     content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if content_type != "multipart/form-data":
-        raise HTTPException(415, "请用 multipart/form-data 提交录音。")
-    too_large = "录音超过 25 MiB，请缩短录音后再提交。"
-    if int(request.headers.get("content-length", "0")) > _MAX_ATTEMPT_BODY:
+        raise HTTPException(415, wrong_type)
+    body_limit = file_limit + _MULTIPART_OVERHEAD
+    if int(request.headers.get("content-length", "0")) > body_limit:
         raise HTTPException(413, too_large)
 
     async def bounded_stream():
         total = 0
         async for chunk in request.stream():
             total += len(chunk)
-            if total > _MAX_ATTEMPT_BODY:
+            if total > body_limit:
                 raise _OversizedUpload(too_large)
             yield chunk
 
     try:
         form = await MultiPartParser(request.headers, bounded_stream(), max_files=1,
-                                     max_fields=len(id_fields), max_part_size=128).parse()
+                                     max_fields=max_fields, max_part_size=128).parse()
     except _OversizedUpload as error:
         raise HTTPException(413, too_large) from error
     except MultiPartException as error:
-        raise HTTPException(422, "请提交朗读范围和一个录音文件。") from error
+        raise HTTPException(422, invalid_form) from error
     try:
+        yield form
+    finally:
+        await form.close()
+
+
+@asynccontextmanager
+async def _attempt_form(request: Request, *id_fields: str):
+    too_large = "录音超过 25 MiB，请缩短录音后再提交。"
+    async with _upload_form(request, file_limit=MAX_BYTES, max_fields=len(id_fields),
+                            wrong_type="请用 multipart/form-data 提交录音。", too_large=too_large,
+                            invalid_form="请提交朗读范围和一个录音文件。") as form:
         try:
             ids = tuple(int(form[field]) for field in id_fields)
             file = form["file"]
@@ -84,8 +97,6 @@ async def _attempt_form(request: Request, *id_fields: str):
         if file.size is not None and file.size > MAX_BYTES:
             raise HTTPException(413, too_large)
         yield ids, file
-    finally:
-        await form.close()
 
 
 def _get_sentence(version: dict, sentence_id: int) -> dict:
@@ -121,17 +132,24 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         return {"status": "ok"}
 
     @api.post("/api/imports")
-    async def preview_txt(file: UploadFile) -> dict:
-        filename = PureWindowsPath(file.filename or "").name
-        if PureWindowsPath(filename).suffix.lower() != ".txt":
-            raise HTTPException(415, "请上传 TXT 文件。")
-        try:
-            text = (await file.read()).decode("utf-8-sig")
-        except UnicodeDecodeError as error:
-            raise HTTPException(422, "请将 TXT 文件保存为 UTF-8 编码。") from error
-        if not text.strip():
-            raise HTTPException(422, "TXT 文件没有可导入的正文。")
-        return {"filename": filename, "text": text}
+    async def preview_import(request: Request) -> dict:
+        too_large = "文件超过 10 MiB，请拆分后再导入。"
+        async with _upload_form(request, file_limit=MAX_IMPORT_BYTES, max_fields=0,
+                                wrong_type="请用 multipart/form-data 上传文档。", too_large=too_large,
+                                invalid_form="请上传一个文件。") as form:
+            file = form.get("file")
+            if not isinstance(file, FormUpload):
+                raise HTTPException(422, "请上传一个文件。")
+            filename = PureWindowsPath(file.filename or "").name
+            if file.size is not None and file.size > MAX_IMPORT_BYTES:
+                raise HTTPException(413, too_large)
+            content = await file.read(MAX_IMPORT_BYTES + 1)
+            if len(content) > MAX_IMPORT_BYTES:
+                raise HTTPException(413, too_large)
+            try:
+                return await run_in_threadpool(preview_document, filename, content)
+            except ArticleImportError as error:
+                raise HTTPException(error.status, str(error)) from error
 
     @api.post("/api/articles", status_code=201)
     def create_article(data: ArticleInput, store: Store) -> dict:

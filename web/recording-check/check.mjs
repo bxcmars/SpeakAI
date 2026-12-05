@@ -2,6 +2,8 @@ import { startRecording, uploadRecording } from './recording.mjs';
 
 const byId = id => document.getElementById(id);
 const form = byId('article-form');
+const documentForm = byId('document-form');
+const documentFile = byId('document-file');
 const existingArticle = byId('existing-article');
 const demoSentence = byId('demo-sentence');
 const retrySentence = byId('retry-sentence');
@@ -14,6 +16,7 @@ let target;
 let capture;
 let draft;
 let previewUrl;
+let previousEditor;
 let pending = false;
 
 function say(message) {
@@ -24,13 +27,18 @@ function updateControls() {
   const locked = pending || Boolean(capture || draft);
   const isRetry = Boolean(target?.firstAttemptId);
   for (const input of form.elements) input.disabled = locked;
+  documentFile.disabled = locked;
+  byId('preview-document').disabled = locked || !documentFile.files.length;
+  byId('discard-document').hidden = !previousEditor;
+  byId('discard-document').disabled = locked;
+  byId('document-hint').hidden = !previousEditor;
   existingArticle.disabled = locked;
   byId('open-article').disabled = locked || !existingArticle.value;
   demoSentence.disabled = locked || isRetry;
   retrySentence.disabled = locked;
-  byId('choose-retry').disabled = locked || !first || !retrySentence.value;
+  byId('choose-retry').disabled = locked || Boolean(previousEditor) || !first || !retrySentence.value;
   for (const button of document.querySelectorAll('#first-report button, #retry-reports button')) button.disabled = locked;
-  byId('record').disabled = locked || !target;
+  byId('record').disabled = locked || Boolean(previousEditor) || !target;
   byId('record').textContent = isRetry ? '开始重读录音' : '开始录音';
   byId('return-first').hidden = !isRetry;
   byId('return-first').disabled = locked;
@@ -104,6 +112,8 @@ function putArticleInList(version) {
 }
 
 function openArticle(version) {
+  previousEditor = undefined;
+  documentFile.value = '';
   first = undefined;
   retries = [];
   setArticle(version);
@@ -225,7 +235,7 @@ function showPauses(parent, report) {
 }
 
 function prepareRetry(segment) {
-  if (pending || capture || draft || !segment) return;
+  if (pending || capture || draft || previousEditor || !segment) return;
   selectTarget(segment);
   rememberReading();
   say('已选重读句。可以先听示范，再读完整句段。');
@@ -286,6 +296,48 @@ function clearDraft() {
   previewUrl = undefined;
 }
 
+documentFile.addEventListener('change', updateControls);
+documentForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (pending || capture || draft || !documentFile.files.length) return;
+  const fields = new FormData(documentForm);
+  pending = true;
+  updateControls();
+  say('正在提取正文。');
+  try {
+    const preview = await api('/api/imports', { method: 'POST', body: fields });
+    for (const player of document.querySelectorAll('audio')) player.pause();
+    previousEditor ??= { title: form.elements.title.value, body: form.elements.body.value };
+    byId('recording-panel').hidden = true;
+    byId('reports').hidden = true;
+    form.elements.title.value = preview.filename.replace(/\.(txt|docx|pdf)$/i, '');
+    form.elements.body.value = preview.text;
+    documentFile.value = '';
+    const pages = preview.skipped_pages?.join('、');
+    say(pages ? `已提取正文。第 ${pages} 页没有可提取的文字，请校对后保存文章。`
+      : '已提取正文，请校对后保存文章。');
+  } catch (error) {
+    say(error.message);
+    return;
+  } finally {
+    pending = false;
+    updateControls();
+  }
+  form.elements.body.focus();
+});
+
+byId('discard-document').addEventListener('click', () => {
+  if (pending || !previousEditor) return;
+  form.elements.title.value = previousEditor.title;
+  form.elements.body.value = previousEditor.body;
+  previousEditor = undefined;
+  documentFile.value = '';
+  byId('recording-panel').hidden = !article;
+  byId('reports').hidden = !first;
+  updateControls();
+  say('已取消导入。');
+});
+
 form.addEventListener('submit', async event => {
   event.preventDefault();
   if (pending || capture || draft) return;
@@ -335,7 +387,7 @@ byId('return-first').addEventListener('click', () => {
   say('已切换到整篇首读。');
 });
 byId('record').addEventListener('click', async () => {
-  if (pending || capture || draft || !target) return;
+  if (pending || capture || draft || previousEditor || !target) return;
   pending = true;
   for (const player of document.querySelectorAll('audio')) player.pause();
   say('正在等待麦克风授权。');

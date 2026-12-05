@@ -38,9 +38,18 @@ Invoke-RestMethod "${article}?version_id=$($first.version_id)"
 
 第一条应显示 `school` 和版本 2，第二条应显示原来的 `class` 和版本 1。两次响应都包含段落、句子和单词的字符区间。
 
-要查看 TXT 的导入预览，可在 PowerShell 将下面的文件路径换成实际 UTF-8 TXT。校对后使用文章保存接口提交正文。
+## 导入文件并校对
+
+1. 打开录音验收页，在「导入文件」里选择 UTF-8 TXT、DOCX 或有可选文字的 PDF，再点「提取正文」。文件名会填入标题，提取结果会出现在正文框。
+2. 校对标题和正文，再点「保存文章」。保存后，下方会出现对应的朗读内容和句段示范。点「取消导入」可回到原编辑内容和朗读记录。
+3. 含图像或空白页的混合 PDF 会列出没有提取到文字的页码。纯扫描件可先转成可复制文字，再粘贴到正文框。复杂分栏和表格建议校对文字顺序。
+
+单个文件最多 10 MiB，PDF 最多 100 页，正文最多 20 万字符。整篇首读上限为 500 词或数字，长文可分成多篇练习。文本型 PDF 使用 `requirements.txt` 固定的 pypdf 7.2.0，在本机提取。 [pypdf 版本与许可](https://pypi.org/project/pypdf/7.2.0/)
+
+从 PowerShell 调用同一预览入口时，将示例路径换成实际文件。响应的 `text` 可传给文章保存接口，混合 PDF 的 `skipped_pages` 会列出未提取到文字的页。
 
 ```powershell
+$api = 'http://127.0.0.1:8765/api'
 curl.exe --fail -F 'file=@D:/path/to/article.txt' "$api/imports"
 ```
 

@@ -14,6 +14,9 @@ const root = process.cwd();
 const run = join(root, 'local', 'cache', 'app', `browser-recording-${Date.now()}`);
 const data = join(run, 'data');
 const database = join(data, 'db', 'speakai.sqlite3');
+const importFixtures = JSON.parse(execFileSync('python', ['-B', 'tests/document_fixtures.py'], { encoding: 'utf8' }));
+const importedPdf = 'I usually read aloud after class.\n\nIt helps me notice the words I miss.';
+const correctedArticle = 'I usually read aloud after class, It helps me notice the words I miss.';
 for (const [directory, names] of Object.entries({
   'models/asr/faster-whisper-base.en': ['model.bin', 'config.json', 'tokenizer.json', 'vocabulary.txt'],
   'models/tts/kokoro': ['kokoro-v1.0.onnx', 'voices-v1.0.bin'],
@@ -139,6 +142,17 @@ const ready = async condition => {
   throw new Error(node('status')?.textContent || 'Page did not become ready');
 };
 const status = text => ready(() => node('status').textContent.includes(text));
+const fixtures = ${JSON.stringify(importFixtures)};
+function submitImport(filename) {
+  const bytes = Uint8Array.from(atob(fixtures[filename]), char => char.charCodeAt(0));
+  const transfer = new DataTransfer();
+  transfer.items.add(new File([bytes], filename));
+  const input = node('document-file');
+  input.files = transfer.files;
+  input.dispatchEvent(new Event('change'));
+  if (node('preview-document').disabled) throw new Error('File selection did not enable import');
+  node('preview-document').click();
+}
 `;
 const pageUrl = `${base}/recording-check/`;
 let server;
@@ -147,7 +161,24 @@ try {
   const first = await browserPage('first-browser', pageUrl, firstFixture, evaluate => evaluate(`(async () => {
     ${helpers}
     await ready(() => !node('save-article').disabled && document.readyState === 'complete');
-    node('article-form').elements.body.value = 'I usually read aloud after class, It helps me notice the words I miss.';
+    const editor = node('article-form').elements;
+    submitImport('utf8.txt');
+    await status('已提取正文');
+    if (editor.title.value !== 'utf8' || editor.body.value !== 'I usually read aloud after class.') throw new Error('TXT preview failed');
+    submitImport('lesson.DOCX');
+    await status('已提取正文');
+    if (editor.title.value !== 'lesson' || !editor.body.value.includes('Reading\tReview')) throw new Error('DOCX preview failed');
+    submitImport('lesson.pdf');
+    await status('第 2 页没有可提取的文字');
+    const pdfText = ${JSON.stringify(importedPdf)};
+    if (editor.body.value !== pdfText || document.activeElement !== editor.body) throw new Error('PDF text or editing focus is wrong');
+    submitImport('scan.pdf');
+    await status('扫描件');
+    if (editor.body.value !== pdfText || editor.title.value !== 'lesson') throw new Error('Failed preview erased the article draft');
+    if ((await (await fetch('/api/articles')).json()).length || !node('recording-panel').hidden) {
+      throw new Error('Preview created an article or enabled an unsaved recording target');
+    }
+    editor.body.value = ${JSON.stringify(correctedArticle)};
     node('save-article').click();
     await status('文章已保存');
     if (!node('existing-article').value) throw new Error('Saved version missing from article list');
@@ -174,7 +205,7 @@ try {
     await status('已保存整篇首读录音和报告');
     const id = new URL(location.href).searchParams.get('first_attempt_id');
     const report = await (await fetch('/api/attempts/' + id)).json();
-    return { report, type, url: location.href };
+    return { report, type, url: location.href, importFormats: ['TXT', 'DOCX', 'PDF'], skippedPdfPages: [2] };
   })()`));
   assert.match(first.type, /^audio\//);
   const finding = first.report.findings.find(item => item.expected === 'aloud');
@@ -183,6 +214,9 @@ try {
   const retry = await browserPage('retry-browser', first.url, retryFixture, evaluate => evaluate(`(async () => {
     ${helpers}
     await status('已打开保存的朗读记录');
+    if (node('article-form').elements.body.value !== ${JSON.stringify(correctedArticle)}) {
+      throw new Error('Corrected import did not survive reopening');
+    }
     await document.querySelector('audio[aria-label="aloud 相邻录音"]').play();
     node('retry-sentence').selectedIndex = 1;
     node('choose-retry').click();
@@ -223,6 +257,25 @@ try {
   const reopened = await browserPage('reopened-browser', retry.url, retryFixture, evaluate => evaluate(`(async () => {
     ${helpers}
     await status('已打开保存的朗读记录');
+    const savedUrl = location.href;
+    const editor = node('article-form').elements;
+    if (editor.body.value !== ${JSON.stringify(correctedArticle)}) throw new Error('Corrected import did not survive restart');
+    const previousTitle = editor.title.value;
+    editor.title.value = 'Unsaved local edit';
+    submitImport('utf8.txt');
+    await status('已提取正文');
+    if (!node('reports').hidden || !node('recording-panel').hidden || !node('record').disabled) {
+      throw new Error('Saved recording target was exposed under an import draft');
+    }
+    node('discard-document').click();
+    await status('已取消导入');
+    if (node('reports').hidden || node('recording-panel').hidden || location.href !== savedUrl ||
+        editor.title.value !== 'Unsaved local edit' || editor.body.value !== ${JSON.stringify(correctedArticle)}) {
+      throw new Error('Cancel did not restore the prior reading, URL and editor text');
+    }
+    editor.title.value = previousTitle;
+    const articles = await (await fetch('/api/articles')).json();
+    if (articles.length !== 1 || articles[0].title !== previousTitle) throw new Error('Canceled import changed the article library');
     if (node('target-title').textContent !== '重读目标句子' || node('target-text').textContent !== 'I usually read aloud after class,') {
       throw new Error('Saved retry target did not survive reopening');
     }
@@ -272,7 +325,7 @@ try {
     if (node('target-title').textContent !== '整篇首读' || new URL(location.href).searchParams.has('retry_segment_id')) {
       throw new Error('Explicit switch did not clear the retry target');
     }
-    return { audioCount, restoredRetry: true,
+    return { audioCount, restoredRetry: true, restoredStateAfterImportCancel: true,
       wordPlayback: { text: word.text, replaySeconds: clip.duration, exclusiveAudio: true } };
   })()`));
   assert.ok(reopened.audioCount >= 3);
@@ -297,7 +350,8 @@ try {
     fixtures: [basename(firstFixture), basename(retryFixture)], first, retry, reopened };
   const output = join(run, 'acceptance.json');
   writeFileSync(output, JSON.stringify(result, null, 2));
-  console.log(JSON.stringify({ browser: first.browserVersion, firstMime: first.type, retryMime: retry.type,
+  console.log(JSON.stringify({ browser: first.browserVersion, importFormats: first.importFormats,
+    skippedPdfPages: first.skippedPdfPages, firstMime: first.type, retryMime: retry.type,
     firstTranscript: first.report.transcript, finding: finding.context, retryTranscript: attempt.transcript,
     retryComparison: attempt.comparison, reopened, output }, null, 2));
 } finally {

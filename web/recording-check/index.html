@@ -15,6 +15,14 @@
       </select>
     </label>
     <button id="open-article" type="button" disabled>打开文章</button>
+    <form id="document-form">
+      <label>导入文件
+        <input type="file" id="document-file" name="file" accept=".txt,.docx,.pdf" required>
+      </label>
+      <button id="preview-document" type="submit" disabled>提取正文</button>
+      <button id="discard-document" type="button" hidden>取消导入</button>
+      <p id="document-hint" hidden>整篇首读最多 500 词。长文可在保存前截取要练的段落。</p>
+    </form>
     <form id="article-form">
       <label>文章标题 <input name="title" value="朗读验收" required></label>
       <p><label>正文<br><textarea name="body" rows="3" cols="60" required>I usually read aloud after class. It helps me notice the words I miss.</textarea></label></p>
