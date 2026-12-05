@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#f7f7fb">
+  <title>SpeakAI · 英语朗读练习</title>
+  <link rel="icon" type="image/svg+xml" href="./brand.svg">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <a class="skip" href="#content">跳到主要内容</a>
+  <header class="top">
+    <div class="header-inner">
+      <a class="wordmark" href="#training"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="./icons.svg#brand"></use></svg>SpeakAI</a>
+      <nav aria-label="主导航" id="primary-nav">
+        <a href="#training"><svg aria-hidden="true"><use href="./icons.svg#headphones"></use></svg>朗读训练</a>
+        <a href="#library"><svg aria-hidden="true"><use href="./icons.svg#file"></use></svg>文章库</a>
+        <a href="#records"><svg aria-hidden="true"><use href="./icons.svg#chart"></use></svg>学习记录</a>
+      </nav>
+      <button class="icon-button mobile-menu" id="menu-toggle" type="button" aria-label="导航菜单" aria-expanded="false" aria-controls="primary-nav"><svg aria-hidden="true"><use href="./icons.svg#menu"></use></svg></button>
+    </div>
+  </header>
+  <main id="content" tabindex="-1" aria-label="主要内容"></main>
+  <dialog id="editor" aria-labelledby="editor-title"></dialog>
+  <noscript><p class="panel notice">请启用 JavaScript 以使用 SpeakAI。</p></noscript>
+</body>
+</html>

@@ -1,0 +1,295 @@
+import { allHistory, compareReadings, listArticles } from './api.mjs';
+import { dailyDurations, duration, formatDate, localDay, recentFirst, routeFor } from './model.mjs';
+import { button, el, heading, icon, link, panel, select, showError, stat, statusBox } from './ui.mjs';
+
+const reasons = {
+  scope: '请选择两次整篇首读。',
+  version: '两条记录来自不同文章版本。',
+  assessment: '两条记录的评测版本不同或未记录。',
+  model_unknown: '早期记录缺少完整的识别配置。',
+  model: '两条记录的识别设置不同。',
+};
+const ranges = [['7', '近 7 天'], ['30', '近 30 天'], ['all', '全部']];
+
+function trend(records) {
+  const chart = panel('首读时长趋势', 'chart');
+  const days = dailyDurations(records);
+  if (days.length < 2) {
+    chart.append(statusBox('需要至少两天的首读', days.length
+      ? '当前范围只有一天记录。可以切到「全部」查看更早的练习。'
+      : '完成首读后，这里会显示每日的首读时长。', 'chart'));
+    return chart;
+  }
+  const plot = el('div', 'trend-plot');
+  const canvas = el('canvas');
+  canvas.setAttribute('role', 'img');
+  canvas.setAttribute('aria-label', '每日首读总时长折线图，各日数据见图表下方');
+  plot.append(canvas);
+  const details = el('details', 'trend-details');
+  details.append(el('summary', '', '查看每日时长'));
+  const values = el('ul');
+  for (const day of days) values.append(el('li', '', day.day + ' · ' + duration(day.seconds)));
+  details.append(values);
+  chart.append(plot, details);
+
+  const format = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' });
+  const toDate = day => new Date(day + 'T00:00:00');
+  const dayIndex = day => Date.parse(day + 'T00:00:00Z') / 86400000;
+  const amounts = days.map(day => day.seconds);
+  const unit = Math.max(...amounts) >= 120 ? '分钟' : '秒';
+  const divisor = unit === '分钟' ? 60 : 1;
+  const increment = Math.max(1, Math.ceil(Math.max(...amounts) / divisor / 4));
+  const maximum = increment * 4;
+  const start = dayIndex(days[0].day);
+  const end = dayIndex(days.at(-1).day);
+  const draw = () => {
+    const width = plot.clientWidth;
+    const height = plot.clientHeight;
+    if (!width || !height) return;
+    const density = window.devicePixelRatio || 1;
+    canvas.width = Math.round(width * density);
+    canvas.height = Math.round(height * density);
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    context.scale(density, density);
+    const left = 47;
+    const top = 29;
+    const right = width - 32;
+    const bottom = height - 32;
+    const x = day => left + (dayIndex(day) - start) / (end - start) * (right - left);
+    const y = seconds => bottom - seconds / divisor / maximum * (bottom - top);
+    context.font = '12px "Segoe UI", sans-serif';
+    context.fillStyle = '#646680';
+    context.textAlign = 'left';
+    context.fillText(unit, 3, 13);
+    context.textAlign = 'right';
+    for (let index = 0; index <= 4; index += 1) {
+      const value = increment * index;
+      const heightAtValue = y(value * divisor);
+      context.fillText(value, left - 9, heightAtValue + 4);
+      context.strokeStyle = '#eeedf6';
+      context.beginPath();
+      context.moveTo(left, heightAtValue);
+      context.lineTo(right, heightAtValue);
+      context.stroke();
+    }
+    context.textAlign = 'center';
+    const slots = Math.max(2, Math.min(7, Math.floor(width / 75)));
+    const labelIndices = new Set(Array.from({ length: slots }, (_, index) => Math.round(index / (slots - 1) * (days.length - 1))));
+    for (const index of labelIndices) {
+      const point = days[index];
+      const position = x(point.day);
+      if (index !== 0 && index !== days.length - 1 && (position - left < 31 || right - position < 31)) continue;
+      context.fillText(format.format(toDate(point.day)), position, bottom + 21);
+    }
+    context.beginPath();
+    context.moveTo(left, bottom);
+    for (const point of days) context.lineTo(x(point.day), y(point.seconds));
+    context.lineTo(right, bottom);
+    context.closePath();
+    context.fillStyle = '#f0edff';
+    context.fill();
+
+    context.strokeStyle = '#6c5ce7';
+    context.lineWidth = 2.25;
+    context.beginPath();
+    days.forEach((point, index) => {
+      if (index === 0) context.moveTo(x(point.day), y(point.seconds));
+      else context.lineTo(x(point.day), y(point.seconds));
+    });
+    context.stroke();
+    context.fillStyle = '#6c5ce7';
+    for (const point of days) {
+      context.beginPath();
+      context.arc(x(point.day), y(point.seconds), 3.6, 0, Math.PI * 2);
+      context.fill();
+    }
+  };
+  let lastWidth = 0;
+  const observer = new ResizeObserver(() => {
+    if (!chart.isConnected) { observer.disconnect(); return; }
+    if (!plot.clientWidth || lastWidth === plot.clientWidth) return;
+    lastWidth = plot.clientWidth;
+    draw();
+  });
+  observer.observe(plot);
+  return chart;
+}
+
+function comparisonPanel(records, articles) {
+  const section = panel('对比两次首读', 'target');
+  const byArticle = new Map();
+  for (const reading of records) {
+    if (!byArticle.has(reading.article_id)) byArticle.set(reading.article_id, []);
+    byArticle.get(reading.article_id).push(reading);
+  }
+  const eligible = articles.filter(article => byArticle.get(article.article_id)?.length > 1);
+  if (!eligible.length) {
+    section.append(el('p', 'muted', '同一篇文章至少有两次首读时，可在这里对比。'));
+    return section;
+  }
+  const article = select('对比文章', eligible.map(item => [item.article_id, item.title]));
+  const left = select('基准首读', []);
+  const right = select('对照首读', []);
+  const run = button('对比首读', 'arrow', 'button primary');
+  const form = el('div', 'comparison-form');
+  const result = el('div', 'comparison-result');
+  for (const [label, node] of [['文章', article], ['基准首读', left], ['对照首读', right]]) {
+    const field = el('label', 'field', label);
+    field.append(node);
+    form.append(field);
+  }
+  form.append(run);
+  section.append(form, result);
+
+  function listAttempts() {
+    const candidates = byArticle.get(Number(article.value));
+    const options = candidates.map((reading, index) => [reading.attempt_id, formatDate(reading.created_at)
+      + ' · 第 ' + reading.version + ' 版 · #' + (candidates.length - index)]);
+    left.replaceChildren(...select('', options).children);
+    right.replaceChildren(...select('', options).children);
+    left.selectedIndex = 1;
+    right.selectedIndex = 0;
+    result.replaceChildren();
+  }
+  article.addEventListener('change', listAttempts);
+  left.addEventListener('change', () => result.replaceChildren());
+  right.addEventListener('change', () => result.replaceChildren());
+  listAttempts();
+  run.addEventListener('click', async () => {
+    if (left.value === right.value) { result.textContent = '请选择两条不同的首读。'; return; }
+    for (const control of [article, left, right, run]) control.disabled = true;
+    result.textContent = '正在对比…';
+    try {
+      const data = await compareReadings(article.value, left.value, right.value);
+      if (!data.comparable) {
+        result.textContent = reasons[data.reason] ?? '两条记录的评测口径不同，请选同一版本且使用相同识别设置的记录。';
+        return;
+      }
+      const metrics = el('div', 'comparison-metrics');
+      for (const [label, entry] of [['基准首读', data.baseline], ['对照首读', data.candidate]]) {
+        const column = el('div', 'finding');
+        column.append(el('strong', '', label), el('p', '', '录音 ' + duration(entry.duration_seconds) +
+          ' · 识别词速 ' + (entry.recognized_wpm == null ? '—' : entry.recognized_wpm + ' 词/分') +
+          ' · 疑似漏读 ' + (entry.omission_count ?? '—')));
+        if (entry.audio_url) column.append(comparisonAudio(entry.audio_url, label, result));
+        metrics.append(column);
+      }
+      result.replaceChildren(metrics);
+      for (const change of data.omissions ?? []) {
+        const line = el('div', 'finding');
+        const labels = { both: '两次均提示', baseline_only: '仅基准提示', candidate_only: '仅对照提示' };
+        line.append(el('strong', '', change.expected + ' · ' + (labels[change.status] ?? '待回听')));
+        if (change.baseline_audio_url) line.append(comparisonAudio(change.baseline_audio_url, '基准片段 ' + change.expected, result));
+        if (change.candidate_audio_url) line.append(comparisonAudio(change.candidate_audio_url, '对照片段 ' + change.expected, result));
+        result.append(line);
+      }
+    } catch (error) {
+      result.textContent = '对比失败。' + error.message;
+    } finally {
+      for (const control of [article, left, right, run]) control.disabled = false;
+    }
+  });
+  return section;
+}
+
+function comparisonAudio(path, label, parent) {
+  const audio = el('audio', 'audio');
+  audio.setAttribute('aria-label', label);
+  audio.controls = true;
+  audio.preload = 'none';
+  audio.src = path;
+  audio.addEventListener('play', () => {
+    for (const other of parent.querySelectorAll('audio')) if (other !== audio) other.pause();
+  });
+  return audio;
+}
+
+export async function showRecords(root, { reload }) {
+  const layout = el('div', 'shell');
+  const rail = el('aside', 'rail');
+  const railItem = link('学习记录', '#records', 'chart', 'rail-link');
+  railItem.setAttribute('aria-current', 'page');
+  const jump = button('对比首读', 'target', 'rail-link record-jump');
+  rail.append(railItem, jump);
+  const content = el('div', 'workspace records-workspace');
+  const head = el('section', 'workspace-heading');
+  const tabs = el('div', 'date-tabs');
+  head.append(heading('学习记录', '回顾每一次朗读，继续下一次练习。'), tabs);
+  const body = el('div', 'record-body');
+  const loading = el('p', 'panel notice', '正在读取练习记录…');
+  loading.setAttribute('role', 'status');
+  body.append(loading);
+  content.append(head, body);
+  layout.append(rail, content);
+  root.replaceChildren(layout);
+  let dateRange = '7';
+  let shown = 12;
+  let articles;
+  let history;
+  let compare;
+  const rangeButtons = ranges.map(([key, label]) => {
+    const control = button(label, null, 'date-tab');
+    control.addEventListener('click', () => { dateRange = key; shown = 12; render(); });
+    tabs.append(control);
+    return control;
+  });
+  jump.addEventListener('click', () => compare?.scrollIntoView({ block: 'start' }));
+
+  function render() {
+    rangeButtons.forEach((control, index) => control.setAttribute('aria-pressed', String(ranges[index][0] === dateRange)));
+    if (!history) return;
+    for (const player of body.querySelectorAll('audio')) player.pause();
+    const cutoff = new Date();
+    if (dateRange !== 'all') cutoff.setDate(cutoff.getDate() - Number(dateRange) + 1);
+    const firstDay = localDay(cutoff);
+    const records = dateRange === 'all' ? history : history.filter(record =>
+      record.created_at && localDay(new Date(record.created_at)) >= firstDay);
+    const stats = el('div', 'stats record-stats');
+    const elapsed = records.reduce((total, item) => total + (Number.isFinite(item.duration_seconds) ? item.duration_seconds : 0), 0);
+    stats.append(stat('练习过的文章', new Set(records.map(item => item.article_id)).size + ' 篇', 'book'),
+      stat('累计首读时长', duration(elapsed), 'clock', 'green'),
+      stat('整篇首读', records.length + ' 次', 'mic', 'blue'));
+    const list = panel('练习记录', 'clock');
+    if (!records.length) {
+      list.append(statusBox('这个时间范围还没有练习', '录下第一次朗读后，可以从这里打开报告和重读。', 'book',
+        link('去朗读训练', '#training', 'arrow', 'button primary')));
+    } else {
+      for (const item of records.slice(0, shown)) {
+        const row = el('div', 'record-row');
+        const glyph = el('span', 'record-icon');
+        glyph.append(icon('file'));
+        const identity = el('div', 'record-title');
+        identity.append(el('strong', '', item.title), el('span', 'muted', '第 ' + item.version + ' 版 · 整篇首读'
+          + (item.retry_count ? ' · ' + item.retry_count + ' 次重读' : '')));
+        const timestamp = el('span', 'record-date', formatDate(item.created_at));
+        const time = el('span', 'record-duration', duration(item.duration_seconds));
+        const open = link('查看报告', routeFor('training', { article: item.article_id, attempt: item.attempt_id }), 'play');
+        row.append(glyph, identity, timestamp, time, open);
+        list.append(row);
+      }
+      if (records.length > shown) {
+        const more = button('加载更早的记录', 'chevron');
+        more.addEventListener('click', () => { shown += 12; render(); });
+        list.append(more);
+      }
+    }
+    compare = comparisonPanel(history, articles);
+    compare.id = 'comparison';
+    body.replaceChildren(stats, trend(records), list, compare);
+  }
+
+  render();
+  try {
+    articles = await listArticles();
+    history = [];
+    for (let index = 0; index < articles.length; index += 8) {
+      const group = articles.slice(index, index + 8);
+      history.push(...(await Promise.all(group.map(article => allHistory(article.article_id)))).flat());
+    }
+    history.sort(recentFirst);
+    if (root.isConnected) render();
+  } catch (error) {
+    if (root.isConnected) showError(body, error, reload);
+  }
+}

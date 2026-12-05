@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { countReadingTokens, dailyDurations, findRetrySegment, parseRoute, partitionText, readingParts } from '../web/app/model.mjs';
+
+test('history routes preserve a retry segment at character offset zero', () => {
+  assert.deepEqual(parseRoute('#training?article=2&attempt=old&segment=0'), {
+    page: 'training', article: '2', attempt: 'old', segment: 0,
+  });
+  assert.equal(parseRoute('#training?segment=bad').segment, null);
+});
+
+test('word locations use Unicode characters, preserving punctuation, forms, and surrounding text', () => {
+  const word = { start_offset: 2, end_offset: 7 };
+  assert.deepEqual(partitionText(Array.from('📖 Read, aloud.'), 0, 14, [{ ...word, end_offset: 6 }]), [
+    { text: '📖 ' }, { text: 'Read', item: { ...word, end_offset: 6 } }, { text: ', aloud.' },
+  ]);
+  assert.equal(findRetrySegment([{ id: 0, start: 0, end: 10 }], word)?.id, 0);
+});
+
+test('duration trends group valid recordings by local day and keep invalid timings out', () => {
+  const first = new Date(2026, 11, 4, 10).toISOString();
+  const next = new Date(2026, 11, 5, 10).toISOString();
+  assert.deepEqual(dailyDurations([
+    { created_at: next, duration_seconds: 17 }, { created_at: first, duration_seconds: 8 },
+    { created_at: first, duration_seconds: 12 }, { created_at: first, duration_seconds: null },
+  ]), [{ day: '2026-12-04', seconds: 20 }, { day: '2026-12-05', seconds: 17 }]);
+});
+
+test('a word can retain one clickable span across two retry segments', () => {
+  const body = Array.from('Visit example.com today.');
+  const word = { start_offset: 6, end_offset: 17 };
+  const parts = readingParts(body, { start: 0, end: body.length }, [word], [{ start: 0, end: 14 }, { start: 14, end: 24 }]);
+  assert.deepEqual(parts.find(part => part.item), { text: 'example.com', item: word, start: 6, end: 17 });
+  assert.equal(parts.map(part => part.text).join(''), body.join(''));
+});
+
+test('recording preflight follows server tokens and exact retry boundaries', () => {
+  const parts = [
+    { kind: 'word', text: 'example.com', start: 6, end: 17 },
+    { kind: 'word', text: 'don’t', start: 18, end: 23 },
+    { kind: 'word', text: '𐐨-3', start: 24, end: 27 },
+  ];
+  assert.equal(countReadingTokens(parts), 5);
+  assert.equal(countReadingTokens(parts, { start: 14, end: 24 }), 2);
+  assert.equal(countReadingTokens(parts, { start: 26, end: 27 }), 1);
+});

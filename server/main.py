@@ -128,8 +128,9 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         yield
 
     api = FastAPI(title="SpeakAI", lifespan=lifespan, docs_url=None, redoc_url=None)
-    web_directory = Path(__file__).resolve().parents[1] / "web" / "recording-check"
-    api.mount("/recording-check", StaticFiles(directory=web_directory, html=True), name="recording-check")
+    web_directory = Path(__file__).resolve().parents[1] / "web"
+    api.mount("/recording-check", StaticFiles(directory=web_directory / "recording-check", html=True), name="recording-check")
+    api.mount("/app", StaticFiles(directory=web_directory / "app", html=True), name="app")
 
     @api.get("/api/health")
     def health() -> dict:
