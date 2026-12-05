@@ -131,6 +131,27 @@ function audio(parent, label, path) {
   return element;
 }
 
+function showPauses(parent, report) {
+  const analysis = report.pause_analysis;
+  if (!analysis) return;
+  if (analysis.status === 'unavailable') {
+    line(parent, 'p', '本次停顿分析暂不可用。');
+  } else if (analysis.status === 'no_reliable_speech') {
+    line(parent, 'p', '检测到的语音不足，暂未生成停顿提示。');
+  } else if (analysis.pauses.length === 0) {
+    line(parent, 'p', `未检出达到 ${analysis.minimum_seconds} 秒的内部停顿。`);
+  }
+  const labels = { between_sentences: '句间停顿', within_sentence: '句内停顿', unclassified: '停顿' };
+  for (const pause of analysis.pauses) {
+    const label = labels[pause.kind];
+    const duration = pause.duration_seconds.toFixed(3);
+    const start = pause.start_seconds.toFixed(3);
+    const end = pause.end_seconds.toFixed(3);
+    line(parent, 'p', `${label} ${duration} 秒（${start}–${end} 秒）`);
+    audio(parent, `回放${label} ${pause.id}`, pause.audio_url);
+  }
+}
+
 function prepareRetry(segment) {
   if (pending || capture || draft || !segment) return;
   selectTarget(segment);
@@ -163,6 +184,7 @@ function showReports() {
       retry.addEventListener('click', () => prepareRetry(segment));
     }
   }
+  showPauses(firstReport, first);
 
   const statuses = { matched: '匹配', suspected_omission: '疑似漏读', unconfirmed: '未确认' };
   for (const [index, retry] of retries.entries()) {
@@ -178,6 +200,7 @@ function showReports() {
       line(retryReports, 'p', `重读疑似漏读 ${finding.expected}${context}`);
       if (finding.audio_url) audio(retryReports, `重读 ${finding.expected} 相邻录音`, finding.audio_url);
     }
+    showPauses(retryReports, retry);
   }
   updateControls();
 }

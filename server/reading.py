@@ -3,17 +3,20 @@
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import json
+import logging
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import BinaryIO
 from uuid import uuid4
 
 from .asr import LocalAsr, RecordingError, TOKEN, Word, normalize_token, save_recording
+from .pauses import analyze_pauses
 from .storage import ArticleStore
 
 _TAIL_SECONDS = 0.30
 _NEXT_SENTENCE_GUARD = 0.10
 _MAX_PAUSE_PADDING = 0.50
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -152,6 +155,13 @@ class ReadingAttempts:
             duration = save_recording(recording, staging)
             result = self._asr.transcribe(staging / "reading.wav")
             matched, omitted = _align(reference, result.words)
+            locations = {id(word): (position, reference[position].sentence_id) for position, word in matched.items()}
+            anchors = [(*locations.get(id(word), (None, None)), word) for word in result.words]
+            try:
+                pause_analysis = analyze_pauses(staging / "reading.wav", anchors, url)
+            except Exception:
+                _LOGGER.exception("Pause analysis failed for attempt %s", attempt_id)
+                pause_analysis = {"status": "unavailable", "pauses": []}
             findings = []
             for index in omitted:
                 word = reference[index]
@@ -169,7 +179,7 @@ class ReadingAttempts:
                 "mode": "independent", "created_at": datetime.now(timezone.utc).isoformat(),
                 "duration_seconds": duration, "asr": result.engine, "assessment_version": 1,
                 "transcript": result.text, "recognized_words": [asdict(word) for word in result.words],
-                "audio_url": f"{url}/audio", "findings": findings,
+                "audio_url": f"{url}/audio", "findings": findings, "pause_analysis": pause_analysis,
             }
             first_attempt_id = None
             if retry is not None:

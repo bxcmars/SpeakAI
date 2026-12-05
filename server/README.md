@@ -137,3 +137,17 @@ $shell = (Get-Process -Id $PID).Path
 $browser = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
 node tests/verify_browser_recording.mjs $shell $browser 'D:/path/to/first-reading.wav' 'D:/path/to/retry.wav'
 ```
+
+## 查看停顿并回听原声
+
+用浏览器验收页提交首读或重读。报告在完整录音下方显示已检测到的内部停顿，列出起点、终点和时长。「句间停顿」由相邻的原文句子定位。「停顿」表示该处有可回听的间隙，词级时间不足以判断它在句内还是句间。
+
+点击停顿下方的播放按钮，听停顿前后的音节。默认检测门槛是 `0.350` 秒，回放在两侧各留 `0.350` 秒，并可扩展至原文匹配词的邻近音节。回放逐采样取自应用保存的同一份原录音。用已有 R02 或 R06 真人音频复现时，可以听 `class` 结束到 `It` 开始的过渡。语音检测、停顿和词级转写提示分开记录。
+
+在 `SpeakAI` 环境用 R02、R06 和已有停顿标注复跑 Windows 验收。测试会启动独立本机服务，并检查报告、边界和重启后的回放。带 `$edge` 参数会检查网页也显示同一个停顿。
+
+```powershell
+$shell = (Get-Process -Id $PID).Path
+$edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
+python -B tests/verify_pause_feedback.py $shell $edge
+```

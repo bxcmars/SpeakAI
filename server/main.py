@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile as FormUpload
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from .asr import MAX_BYTES, AsrUnavailable, RecordingError, clip_recording
+from .asr import MAX_BYTES, AsrUnavailable, RecordingError, clip_recording, clip_recording_samples
 from .demo import DemoAudio, DemoUnavailable
 from .reading import ReadingAttempts, SentenceRetry
 from .storage import ArticleStore
@@ -236,18 +236,32 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             raise HTTPException(404, "本机录音文件已移走。")
         return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
+    def _excerpt_audio(attempt_id: str, context: dict) -> Response:
+        path = attempts.audio_path(attempt_id)
+        if not path.is_file():
+            raise HTTPException(404, "本机录音文件已移走。")
+        if "start_sample" in context:
+            clip = clip_recording_samples(path, context["start_sample"], context["end_sample"])
+        else:
+            clip = clip_recording(path, context["start_seconds"], context["end_seconds"])
+        return Response(clip, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
     @api.get("/api/attempts/{attempt_id}/findings/{finding_id}/audio")
     def finding_audio(attempt_id: str, finding_id: int, store: Store) -> Response:
         report = get_attempt(attempt_id, store)
         finding = next((item for item in report["findings"] if item["id"] == finding_id), None)
         if finding is None or finding["context"] is None:
             raise HTTPException(404, "这条提示没有可回放的相邻录音。")
-        path = attempts.audio_path(attempt_id)
-        if not path.is_file():
-            raise HTTPException(404, "本机录音文件已移走。")
-        context = finding["context"]
-        clip = clip_recording(path, context["start_seconds"], context["end_seconds"])
-        return Response(clip, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+        return _excerpt_audio(attempt_id, finding["context"])
+
+    @api.get("/api/attempts/{attempt_id}/pauses/{pause_id}/audio")
+    def pause_audio(attempt_id: str, pause_id: int, store: Store) -> Response:
+        report = get_attempt(attempt_id, store)
+        pauses = report.get("pause_analysis", {}).get("pauses", [])
+        pause = next((item for item in pauses if item["id"] == pause_id), None)
+        if pause is None:
+            raise HTTPException(404, "找不到这处停顿回放。")
+        return _excerpt_audio(attempt_id, pause["context"])
 
     return api
 

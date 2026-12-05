@@ -105,16 +105,32 @@ def save_recording(source: BinaryIO, directory: Path) -> float:
     return samples / RATE
 
 
-def clip_recording(path: Path, start_seconds: float, end_seconds: float) -> bytes:
+def _clip_samples(full: wave.Wave_read, first: int, last: int) -> bytes:
     output = BytesIO()
-    with wave.open(str(path), "rb") as full, wave.open(output, "wb") as clip:
-        rate = full.getframerate()
-        first = floor(start_seconds * rate)
-        last = min(full.getnframes(), ceil(end_seconds * rate))
+    with wave.open(output, "wb") as clip:
         full.setpos(first)
         clip.setparams(full.getparams())
-        clip.writeframes(full.readframes(last - first))
+        clip.writeframes(full.readframes(min(full.getnframes(), last) - first))
     return output.getvalue()
+
+
+def clip_recording(path: Path, start_seconds: float, end_seconds: float) -> bytes:
+    with wave.open(str(path), "rb") as full:
+        rate = full.getframerate()
+        return _clip_samples(full, floor(start_seconds * rate), ceil(end_seconds * rate))
+
+
+def clip_recording_samples(path: Path, start_sample: int, end_sample: int) -> bytes:
+    with wave.open(str(path), "rb") as full:
+        return _clip_samples(full, start_sample, end_sample)
+
+
+def read_pcm_samples(path: Path):
+    import numpy as np
+
+    with wave.open(str(path), "rb") as wav:
+        frames = wav.readframes(wav.getnframes())
+    return np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
 
 
 class LocalAsr:
@@ -141,11 +157,7 @@ class LocalAsr:
                                    cpu_threads=4, local_files_only=True)
 
     def transcribe(self, wav: Path) -> Transcription:
-        import numpy as np
-
-        with wave.open(str(wav), "rb") as audio:
-            frames = audio.readframes(audio.getnframes())
-        samples = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
+        samples = read_pcm_samples(wav)
         if not samples.any():
             raise RecordingError("录音没有声音，请检查麦克风后重录。")
         with self._lock:
