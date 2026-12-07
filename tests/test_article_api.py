@@ -128,6 +128,17 @@ class ArticleApiTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.database = Path(self.temp.name) / "library.sqlite3"
 
+    def test_root_redirects_to_formal_app(self):
+        with running_server(self.database) as port:
+            for method in ("GET", "HEAD"):
+                with self.subTest(method=method):
+                    status, headers, _ = raw_request(port, method, "/")
+                    self.assertEqual(status, 307)
+                    self.assertEqual(headers["Location"], "/app/")
+            status, _, page = raw_request(port, "GET", "/app/")
+            self.assertEqual(status, 200)
+            self.assertIn(b'id="primary-nav"', page)
+
     def test_save_edit_and_read_both_versions_after_service_restart(self):
         edit = SAMPLE.replace("class", "school")
         with running_server(self.database) as port:

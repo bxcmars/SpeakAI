@@ -9,7 +9,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, field_validator
 from starlette.concurrency import run_in_threadpool
@@ -132,6 +132,10 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
     web_directory = Path(__file__).resolve().parents[1] / "web"
     api.mount("/recording-check", StaticFiles(directory=web_directory / "recording-check", html=True), name="recording-check")
     api.mount("/app", StaticFiles(directory=web_directory / "app", html=True), name="app")
+
+    @api.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+    def home() -> RedirectResponse:
+        return RedirectResponse("/app/")
 
     @api.get("/api/health")
     def health() -> dict:
