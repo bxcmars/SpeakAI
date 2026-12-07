@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -12,6 +12,11 @@ const root = process.cwd();
 const evidence = join(root, 'local', 'cache', 'app', 'frontend-' + Date.now());
 const data = join(evidence, 'data');
 mkdirSync(data, { recursive: true });
+const phoneModels = join(root, 'local/models/pronunciation');
+if (existsSync(join(phoneModels, 'ctc/hubert-base-phoneme-en-onnx/hubert_phoneme_int8.onnx'))) {
+  mkdirSync(join(data, 'models'));
+  symlinkSync(phoneModels, join(data, 'models', 'pronunciation'), 'junction');
+}
 
 const socket = createServer();
 await new Promise(resolve => socket.listen(0, '127.0.0.1', resolve));
@@ -128,25 +133,28 @@ async function browser(label, audioFile, run) {
       const image = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
       writeFileSync(join(evidence, name + '.png'), Buffer.from(image.data, 'base64'));
     };
-    async function keepDraftOnBack() {
+    async function confirm(expression, accept) {
       let handleDialog;
-      const originalRoute = await evaluate('location.hash');
       const answered = new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('Missing unsaved-recording confirmation')), 8000);
+        const timer = setTimeout(() => reject(new Error('Expected a browser confirmation')), 8000);
         handleDialog = event => {
           if (JSON.parse(event.data).method !== 'Page.javascriptDialogOpening') return;
           clearTimeout(timer);
-          send('Page.handleJavaScriptDialog', { accept: false }).then(resolve, reject);
+          send('Page.handleJavaScriptDialog', { accept }).then(resolve, reject);
         };
         ws.addEventListener('message', handleDialog);
       });
       try {
-        await Promise.all([evaluate('history.back(); true'), answered]);
-        await until(() => evaluate('location.hash === ' + JSON.stringify(originalRoute)
-          + ' && Boolean(document.querySelector(".draft-controls:not([hidden]) audio[src]"))'), 'restored draft after browser Back');
+        await Promise.all([evaluate(expression), answered]);
       } finally {
         ws.removeEventListener('message', handleDialog);
       }
+    }
+    async function keepDraftOnBack() {
+      const originalRoute = await evaluate('location.hash');
+      await confirm('history.back(); true', false);
+      await until(() => evaluate('location.hash === ' + JSON.stringify(originalRoute)
+        + ' && Boolean(document.querySelector(".draft-controls:not([hidden]) audio[src]"))'), 'restored draft after browser Back');
     }
     async function record(wait, pause) {
       await click('.record-main');
@@ -165,7 +173,7 @@ async function browser(label, audioFile, run) {
       await waitFor('.report-content select[aria-label="查看朗读报告"]:not(:disabled)');
       return evaluate('document.querySelector(".report-content select").value');
     }
-    const browserApi = { send, evaluate, viewport, click, has, waitFor, screenshot, record };
+    const browserApi = { send, evaluate, viewport, click, has, waitFor, screenshot, record, confirm };
     const result = await run(browserApi);
     assert.deepEqual(errors, [], 'browser runtime and console errors');
     return { ...result, browser: version };
@@ -180,6 +188,7 @@ async function saveExample(title, body) {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, body }),
   });
   assert.equal(response.status, 201);
+  return response.json();
 }
 
 let app;
@@ -249,6 +258,18 @@ try {
     assert.match(await page.evaluate('document.querySelector(".findings").textContent'), /疑似漏读 · aloud/);
     await page.click('.findings .finding .icon-button');
     await until(() => page.evaluate('document.querySelector(".clip-player").currentTime > 0'), 'omission excerpt playback');
+    await page.waitFor('.acoustic-panel > button:not(:disabled)');
+    await page.click('.acoustic-panel > button');
+    await page.waitFor('.acoustic-panel .acoustic-results > p');
+    const pronunciation = await (await fetch(base + '/api/attempts/' + id + '/pronunciation')).json();
+    assert.equal(pronunciation.scores, null);
+    if (existsSync(join(data, 'models', 'pronunciation'))) {
+      assert.equal(pronunciation.status, 'evidence');
+      assert.ok(pronunciation.phones.length > 0);
+      await page.click('.acoustic-details summary');
+      await page.click('.acoustic-details .finding button');
+      await until(() => page.evaluate('document.querySelector(".acoustic-panel .clip-player")?.currentTime > 0'), 'phone excerpt replay');
+    }
     await page.evaluate('history.back(); true');
     await page.waitFor('.article-card');
     await page.evaluate('history.forward(); true');
@@ -276,8 +297,9 @@ try {
   const second = await fetch(base + '/api/attempts', { method: 'POST', body: comparisonUpload });
   assert.equal(second.status, 201);
   const secondId = (await second.json()).attempt_id;
+  const continuous = await saveExample('The Power of Reading',
+    'After class, I read aloud. It helps me notice the words I miss.\n\nI usually read aloud after class.');
   for (const [title, text] of [
-    ['The Power of Reading', 'Reading every day builds a steady habit. A story can take us to a place we have never visited. Reading aloud also gives us the time to hear how the sentences fit together.'],
     ['A Healthy Lifestyle', 'A healthy routine starts with simple choices. Walking regularly and leaving time to rest can make the day feel more balanced.'],
     ['The Digital Age', 'The internet makes it easy to encounter new ideas. A short break from the screen can also give us time to think about what we have learned.'],
     ['How to Build Confidence', 'Confidence grows when we practise small tasks. Clear feedback helps us decide which part to try again.'],
@@ -315,11 +337,69 @@ try {
     assert.equal(await page.evaluate('document.querySelectorAll(".record-row").length'), 2);
     await page.waitFor('.trend-plot canvas');
     await until(() => page.evaluate('document.querySelector(".trend-plot canvas").width > 300'), 'drawn history trend');
+    await page.waitFor('.insight-chart');
+    await page.waitFor('.recommendation-list .finding a');
+    assert.match(await page.evaluate('document.querySelector(".recommendation-list").textContent'), /疑似漏读/);
     await page.screenshot('records');
     assert.equal(await page.evaluate('new Set([...document.querySelectorAll(".comparison-form select")].slice(1).map(select => select.value)).size'), 2);
     await page.click('.comparison-form .primary');
     await page.waitFor('.comparison-metrics audio');
     assert.equal(await page.evaluate('document.querySelectorAll(".comparison-metrics audio").length'), 2);
+
+    await page.click('#primary-nav a[href="#library"]');
+    await page.waitFor('.article-card');
+    const deletePracticed = 'Array.from(document.querySelectorAll(".article-card")).find(card => card.querySelector("h2")'
+      + '.textContent === "The Reading Habit").querySelector(\'button[aria-label="删除文章"]\').click()';
+    await page.confirm(deletePracticed, false);
+    assert.equal(await page.evaluate('document.querySelectorAll(".article-card").length'), 6);
+    await page.confirm(deletePracticed, true);
+    await until(() => page.evaluate('document.querySelectorAll(".article-card").length === 5'), 'deleted article leaves active library');
+    await page.click('#primary-nav a[href="#records"]');
+    await page.waitFor('.record-row');
+    assert.match(await page.evaluate('document.querySelector(".record-row").textContent'), /文章已删除/);
+    await page.click('.record-row a');
+    await page.waitFor('.record-main:disabled');
+    assert.match(await page.evaluate('document.querySelector(".recorder").textContent'), /恢复文章后/);
+    await page.click('#primary-nav a[href="#library"]');
+    await page.waitFor('.article-card');
+    await page.evaluate('Array.from(document.querySelectorAll(".rail-link")).find(button => button.textContent === "已删除").click()');
+    await page.waitFor('.article-card .card-actions button');
+    assert.match(await page.evaluate('document.querySelector(".article-card .card-actions").textContent'), /恢复文章/);
+    await page.click('.article-card .card-actions button');
+    await until(() => page.evaluate('document.querySelectorAll(".article-card").length === 0'), 'restored article leaves trash');
+    await page.evaluate('Array.from(document.querySelectorAll(".rail-link")).find(button => button.textContent === "全部文章").click()');
+    await until(() => page.evaluate('document.querySelectorAll(".article-card").length === 6'), 'restored article returns to active library');
+
+    await page.evaluate('location.hash = ' + JSON.stringify('#training?article=' + continuous.article_id));
+    await page.waitFor('.demo-area select[aria-label="示范范围"]');
+    async function selectDemo(label, value) {
+      await page.evaluate('(() => { const field = document.querySelector(' + JSON.stringify('select[aria-label="' + label + '"]')
+        + '); field.value = ' + JSON.stringify(String(value)) + '; field.dispatchEvent(new Event("change")); })()');
+    }
+    const sentences = continuous.segments.filter(segment => segment.kind === 'sentence');
+    const demo = 'document.querySelector(".demo-area audio")';
+    const playingSentence = id => demo + '.currentTime > 0 && !' + demo + '.paused && ' + demo
+      + '.src.includes("/sentences/' + id + '/demo?") && ' + demo + '.src.includes("voice=british")';
+    const queue = 'document.querySelector(\'select[aria-label="示范播放句段"]\')';
+    await selectDemo('示范口音', 'british');
+    await selectDemo('示范范围', 'paragraph');
+    assert.equal(await page.evaluate(queue + '.options.length'), 2);
+    assert.match(await page.evaluate(queue + '.options[0].textContent'), /After class, I read aloud/);
+    await page.click('.demo-row .circle-button');
+    await until(() => page.evaluate(playingSentence(sentences[0].id)), 'British demo of full sentence');
+    await until(() => page.evaluate(playingSentence(sentences[1].id)), 'automatic paragraph continuation');
+    await until(() => page.evaluate(demo + '.ended'), 'end of selected paragraph');
+    await selectDemo('示范范围', 'article');
+    assert.equal(await page.evaluate(queue + '.options.length'), 3);
+    await selectDemo('示范播放句段', sentences[1].id);
+    await page.click('.demo-row .circle-button');
+    await until(() => page.evaluate(playingSentence(sentences[2].id)), 'automatic continuation to the next paragraph');
+    await selectDemo('示范范围', 'word');
+    const word = continuous.segments.find(segment => segment.kind === 'word' && segment.text === 'class');
+    await selectDemo('示范单词', word.id);
+    await page.click('.demo-row .circle-button');
+    await until(() => page.evaluate(demo + '.currentTime > 0 && ' + demo + '.src.includes("/words/' + word.id + '/demo?voice=british")'
+      + ' && globalThis.CSS.highlights.get("speakai-demo-word")?.values().next().value?.toString() === "class"'), 'standalone British word and highlight');
 
     const layouts = [];
     for (const [width, height] of [[1440, 900], [1280, 800], [768, 900], [390, 844]]) {

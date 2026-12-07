@@ -26,3 +26,11 @@ final result: passed
 - 验证了拒绝离开时保留录音草稿和原浏览器历史，以及提交后前进和后退仍可访问文章库与报告。超过 500 个词或数字的文章会在录音前显示提示。
 - 重启服务后，首读、重读、历史趋势和报告都可查询。两轮可比首读的默认选择不同，均能回放。验收过程中无 JavaScript 未捕获异常或 console.error。
 - 应用回归 51 项与 Node 录音及前端检查 8 项通过。浏览器验收使用模拟麦克风。正式页面的实体麦克风、断网部署及第二台 Windows 电脑复现列入后续验收。
+
+## 朗读与学习功能扩展
+
+- 2026-12-07 在 Windows 上使用 SpeakAI Conda 环境、Python 3.12.16 和 Edge 158.0.4370.61 验收。变更基线为 `26ae3a2f33529876f858b030eeafa6bf4a1af28b`。运行 [正式前端验收命令](server/README.md#前端验收)，以 R02、R08 为模拟麦克风输入，日志、截图和 `acceptance.json` 位于 `local/cache/app/frontend-1796647795619/`。
+- Edge 提交首读后回听疑似漏读和可定位的音素，保存重读，重启后复核报告。学习记录绘制了两次同口径首读的趋势，并提供可打开目标句段的练习建议。用浏览器确认框分别取消和执行删除，核对学习记录仍可打开已删除文章的旧报告，再恢复文章。三个页面通过四种视口共 12 个无横向溢出检查。
+- 用默认 faster-whisper 经正式接口处理 R03、R04、R05，分别得到 `notice → count`、`notice notice` 和新增 `quickly` 的疑似提示，并逐采样核对回放。替代引擎 whisper.cpp 对 R03 转写为 `kinda`。R02、R06 的声学候选与静音反例见[音素实验说明](experiments/pronunciation/README.md#正式报告中的音素候选)。
+- 用本机 Kokoro 和 Edge 验证带逗号的英式整句、段落续播、全文跨段续播、句子定位、单词 WAV 和高亮。口音听感、正式版音素候选仍待人工核听。实际评分误差和能力图的各维度需要按说话者分组的人工留出数据。
+- `python -B -m unittest discover -s tests` 通过 79 项，`node --test --test-isolation=none tests/test_frontend.mjs tests/test_browser_recording.mjs` 通过 8 项。`pip check`、`git diff --check` 与 README 中的忽略规则检查通过。

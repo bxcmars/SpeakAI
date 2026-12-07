@@ -46,9 +46,20 @@ CREATE TABLE IF NOT EXISTS attempt_retries (
 );
 CREATE INDEX IF NOT EXISTS attempts_by_version ON attempts(version_id);
 CREATE INDEX IF NOT EXISTS retries_by_first_attempt ON attempt_retries(first_attempt_id);
+CREATE TABLE IF NOT EXISTS deleted_articles (
+    article_id INTEGER PRIMARY KEY REFERENCES articles(id)
+);
+CREATE TABLE IF NOT EXISTS pronunciation_reports (
+    attempt_id TEXT PRIMARY KEY REFERENCES attempts(id),
+    result TEXT NOT NULL
+);
 """
 
 _HISTORY_PAGE_SIZE = 20
+
+
+class ArticleDeleted(ValueError):
+    """A write targeted an article in the trash."""
 
 
 def _article_text(title: str, body: str) -> tuple[str, str]:
@@ -90,6 +101,8 @@ class ArticleStore:
         title, body = _article_text(title, body)
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM deleted_articles WHERE article_id = ?", (article_id,)).fetchone():
+                raise ArticleDeleted("请先恢复这篇文章，再继续编辑或录音。")
             latest = db.execute(
                 "SELECT MAX(version) FROM article_versions WHERE article_id = ?",
                 (article_id,),
@@ -110,9 +123,25 @@ class ArticleStore:
                     "SELECT * FROM article_versions WHERE article_id = ? AND id = ?",
                     (article_id, version_id),
                 ).fetchone()
-            return self._with_segments(db, row) if row else None
+            if not row:
+                return None
+            result = self._with_segments(db, row)
+            if db.execute("SELECT 1 FROM deleted_articles WHERE article_id = ?", (article_id,)).fetchone():
+                result["deleted"] = True
+            return result
 
-    def list_articles(self) -> list[dict]:
+    def set_deleted(self, article_id: int, deleted: bool) -> bool:
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM articles WHERE id = ?", (article_id,)).fetchone():
+                return False
+            if deleted:
+                db.execute("INSERT OR IGNORE INTO deleted_articles VALUES (?)", (article_id,))
+            else:
+                db.execute("DELETE FROM deleted_articles WHERE article_id = ?", (article_id,))
+            return True
+
+    def list_articles(self, deleted: bool = False) -> list[dict]:
         with closing(self._connect()) as db:
             rows = db.execute(
                 """
@@ -123,14 +152,22 @@ class ArticleStore:
                     FROM article_versions
                     GROUP BY article_id
                 ) current ON v.article_id = current.article_id AND v.version = current.version
+                WHERE EXISTS (SELECT 1 FROM deleted_articles d WHERE d.article_id = v.article_id) = ?
                 ORDER BY v.id DESC
-                """
+                """, (deleted,)
             )
-            return [dict(row) for row in rows]
+            return [dict(row, deleted=True) if deleted else dict(row) for row in rows]
 
     def save_attempt(self, attempt_id: str, version_id: int, report: str,
                      *, first_attempt_id: str | None = None) -> None:
         with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            deleted = db.execute(
+                "SELECT 1 FROM deleted_articles d JOIN article_versions v ON d.article_id = v.article_id WHERE v.id = ?",
+                (version_id,),
+            ).fetchone()
+            if deleted:
+                raise ArticleDeleted("请先恢复这篇文章，再继续录音。")
             db.execute("INSERT INTO attempts (id, version_id, report) VALUES (?, ?, ?)",
                        (attempt_id, version_id, report))
             if first_attempt_id is not None:
@@ -153,6 +190,29 @@ class ArticleStore:
                 (first_attempt_id,),
             )
             return [row["report"] for row in rows]
+
+    def first_reports(self, version_id: int) -> list[tuple[str, str | None]]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                """
+                SELECT a.report, p.result FROM attempts a LEFT JOIN pronunciation_reports p ON p.attempt_id = a.id
+                WHERE a.version_id = ? AND NOT EXISTS (SELECT 1 FROM attempt_retries WHERE attempt_id = a.id)
+                ORDER BY a.rowid DESC
+                """, (version_id,),
+            )
+            return [(row["report"], row["result"]) for row in rows]
+
+    def get_pronunciation(self, attempt_id: str) -> str | None:
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT result FROM pronunciation_reports WHERE attempt_id = ?", (attempt_id,)).fetchone()
+            return row["result"] if row else None
+
+    def save_pronunciation(self, attempt_id: str, result: str) -> None:
+        with closing(self._connect()) as db, db:
+            db.execute("""
+                INSERT INTO pronunciation_reports VALUES (?, ?)
+                ON CONFLICT (attempt_id) DO UPDATE SET result = excluded.result
+                """, (attempt_id, result))
 
     def list_first_readings(self, article_id: int, before: int | None) -> dict | None:
         with closing(self._connect()) as db:
