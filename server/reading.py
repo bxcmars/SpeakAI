@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import json
-from itertools import groupby
+from itertools import groupby, pairwise
 import logging
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -22,6 +22,7 @@ _NEXT_SENTENCE_GUARD = 0.10
 _MAX_PAUSE_PADDING = 0.50
 _WORD_REPLAY_PADDING = 0.60
 _COMPOUND_MAX_GAP = 0.20
+_MAX_REPEATED_PHRASE_WORDS = 8
 _MAX_REFERENCE_WORDS = 500
 _LOGGER = logging.getLogger(__name__)
 
@@ -42,6 +43,19 @@ class SentenceRetry:
     by_punctuation: bool = False
 
 
+@dataclass(frozen=True)
+class _Alignment:
+    matched: dict[int, Word]
+    omitted: list[int]
+    reference_matches: list[set[int | None]]
+    spoken_placements: list[set[tuple[str, int]]]
+
+    @property
+    def stable_matches(self) -> dict[int, int]:
+        return {index: next(iter(positions)) for index, positions in enumerate(self.reference_matches)
+                if len(positions) == 1 and None not in positions}
+
+
 def _reference(version: dict) -> list[ReferenceWord]:
     words = []
     sentence_id = None
@@ -56,6 +70,11 @@ def _reference(version: dict) -> list[ReferenceWord]:
 
 
 def _align(reference: list[ReferenceWord], spoken: tuple[Word, ...]) -> tuple[dict[int, Word], list[int], dict[int, int]]:
+    alignment = _trace_alignment(reference, spoken)
+    return alignment.matched, alignment.omitted, alignment.stable_matches
+
+
+def _trace_alignment(reference: list[ReferenceWord], spoken: tuple[Word, ...]) -> _Alignment:
     target = [normalize_token(word.text) for word in reference]
     costs = [list(range(len(spoken) + 1))]
     for i, expected in enumerate(target, start=1):
@@ -66,7 +85,6 @@ def _align(reference: list[ReferenceWord], spoken: tuple[Word, ...]) -> tuple[di
         costs.append(row)
 
     matched = {}
-    omitted = []
     i, j = len(target), len(spoken)
     while i or j:
         if i and j and costs[i][j] == costs[i - 1][j - 1] + (target[i - 1] != spoken[j - 1].text):
@@ -74,18 +92,24 @@ def _align(reference: list[ReferenceWord], spoken: tuple[Word, ...]) -> tuple[di
                 matched[i - 1] = spoken[j - 1]
             i, j = i - 1, j - 1
         elif i and costs[i][j] == costs[i - 1][j] + 1:
-            omitted.append(i - 1)
             i -= 1
         else:
             j -= 1
-    return matched, omitted[::-1], _stable_match_positions(target, spoken, costs)
+    reference_matches, spoken_placements = _optimal_placements(target, spoken, costs)
+    # A word is omitted only if every optimal path deletes it.
+    paired = {index for placements in spoken_placements for kind, index in placements if kind != "addition"}
+    omitted = [index for index in range(len(target)) if index not in paired]
+    return _Alignment(matched, omitted, reference_matches, spoken_placements)
 
 
-def _stable_match_positions(target: list[str], spoken: tuple[Word, ...], costs: list[list[int]]) -> dict[int, int]:
-    # Follow every optimal path so repeats do not get assigned to an arbitrary occurrence.
+def _optimal_placements(target: list[str], spoken: tuple[Word, ...], costs: list[list[int]]) -> tuple[
+    list[set[int | None]], list[set[tuple[str, int]]]
+]:
+    # Follow every optimal path so word timings and findings can use positions that agree across paths.
     pending = [(len(target), len(spoken))]
     visited = set(pending)
-    choices = [set() for _ in target]
+    reference_matches = [set() for _ in target]
+    spoken_placements = [set() for _ in spoken]
     while pending:
         i, j = pending.pop()
         predecessors = []
@@ -93,19 +117,114 @@ def _stable_match_positions(target: list[str], spoken: tuple[Word, ...], costs: 
         if i and j:
             equal = target[i - 1] == spoken[j - 1].text
             if cost == costs[i - 1][j - 1] + (not equal):
-                choices[i - 1].add(j - 1 if equal else None)
+                reference_matches[i - 1].add(j - 1 if equal else None)
+                spoken_placements[j - 1].add(("match" if equal else "substitution", i - 1))
                 predecessors.append((i - 1, j - 1))
         if i and cost == costs[i - 1][j] + 1:
-            choices[i - 1].add(None)
+            reference_matches[i - 1].add(None)
             predecessors.append((i - 1, j))
         if j and cost == costs[i][j - 1] + 1:
+            spoken_placements[j - 1].add(("addition", i))
             predecessors.append((i, j - 1))
         for previous in predecessors:
             if previous not in visited:
                 visited.add(previous)
                 pending.append(previous)
-    return {index: next(iter(options)) for index, options in enumerate(choices)
-            if len(options) == 1 and None not in options}
+    return reference_matches, spoken_placements
+
+
+def _repeated_reference(start: int, stop: int, width: int, alignment: _Alignment) -> int | None:
+    indices = []
+    for offset in range(width):
+        copies = range(start + offset, stop, width)
+        matches = {index for position in copies for kind, index in alignment.spoken_placements[position]
+                   if kind == "match"}
+        if len(matches) != 1:
+            return None
+        index, = matches
+        # Every optimal path must match this original word to a corresponding copy in the run.
+        if not alignment.reference_matches[index].issubset(copies):
+            return None
+        indices.append(index)
+    if indices == list(range(indices[0], indices[0] + width)):
+        return indices[0]
+    return None
+
+
+def _repetition_at(start: int, tokens: list[str], reference: list[ReferenceWord],
+                   alignment: _Alignment) -> tuple[int, int, int] | None:
+    maximum = min(_MAX_REPEATED_PHRASE_WORDS, len(reference), (len(tokens) - start) // 2)
+    for width in range(maximum, 0, -1):
+        phrase = tokens[start:start + width]
+        stop = start + width
+        while tokens[stop:stop + width] == phrase:
+            stop += width
+        if stop == start + width:
+            continue
+        index = _repeated_reference(start, stop, width, alignment)
+        if index is not None and reference[index].sentence_id == reference[index + width - 1].sentence_id:
+            return index, width, stop
+    return None
+
+
+def _spoken_context(words: tuple[Word, ...], text: str, duration: float) -> dict | None:
+    if (not all(word.has_interval(duration) for word in words)
+            or any(left.end > right.start for left, right in pairwise(words))):
+        return None
+    return {
+        "start_seconds": round(max(0.0, words[0].start - _TAIL_SECONDS), 6),
+        "end_seconds": round(min(duration, words[-1].end + _TAIL_SECONDS), 6),
+        "text": text,
+    }
+
+
+def _word_location(word: ReferenceWord) -> dict:
+    return {"expected": word.text, "word_id": word.word_id, "sentence_id": word.sentence_id,
+            "start_offset": word.start, "end_offset": word.end}
+
+
+def _addition_location(reference: list[ReferenceWord], boundary: int) -> dict:
+    left = reference[boundary - 1] if boundary else None
+    right = reference[boundary] if boundary < len(reference) else None
+    offset = right.start if right else left.end
+    sentence_id = (right or left).sentence_id
+    if left and right and left.sentence_id != right.sentence_id:
+        sentence_id = None
+    return {"expected": None, "word_id": None, "sentence_id": sentence_id,
+            "start_offset": offset, "end_offset": offset}
+
+
+def _spoken_findings(body: str, reference: list[ReferenceWord], spoken: tuple[Word, ...],
+                     alignment: _Alignment, duration: float) -> Iterator[dict]:
+    tokens = [word.text for word in spoken]
+    covered_until = 0
+    for position, word in enumerate(spoken):
+        if position < covered_until:
+            continue
+        repeated = _repetition_at(position, tokens, reference, alignment)
+        if repeated is not None:
+            index, width, covered_until = repeated
+            words = spoken[position:covered_until]
+            repeated_text = " ".join(tokens[position:covered_until])
+            context = _spoken_context(words, repeated_text, duration)
+            if context is not None:
+                location = _word_location(reference[index])
+                if width > 1:
+                    last = reference[index + width - 1]
+                    location.update(expected=body[reference[index].start:last.end], word_id=None, end_offset=last.end)
+                yield {"kind": "suspected_repetition", **location,
+                       "spoken": repeated_text, "context": context}
+            continue
+
+        placements = alignment.spoken_placements[position]
+        if len(placements) != 1:
+            continue
+        (kind, index), = placements
+        if kind == "match":
+            continue
+        location = _word_location(reference[index]) if kind == "substitution" else _addition_location(reference, index)
+        yield {"kind": f"suspected_{kind}", **location, "spoken": word.text,
+               "context": _spoken_context((word,), word.text, duration)}
 
 
 def _timed_word_spans(body: str, reference: list[ReferenceWord], spoken: tuple[Word, ...],
@@ -248,7 +367,8 @@ class ReadingAttempts:
             staging = Path(directory)
             duration = save_recording(recording, staging)
             result = self._asr.transcribe(staging / "reading.wav")
-            matched, omitted, stable = _align(reference, result.words)
+            alignment = _trace_alignment(reference, result.words)
+            matched, omitted = alignment.matched, alignment.omitted
             locations = {id(word): (position, reference[position].sentence_id) for position, word in matched.items()}
             anchors = [(*locations.get(id(word), (None, None)), word) for word in result.words]
             try:
@@ -256,25 +376,25 @@ class ReadingAttempts:
             except Exception:
                 _LOGGER.exception("Pause analysis failed for attempt %s", attempt_id)
                 pause_analysis = {"status": "unavailable", "pauses": []}
-            findings = []
-            for index in omitted:
-                word = reference[index]
-                finding_id = len(findings) + 1
-                context = _context(index, reference, matched, duration)
-                findings.append({
-                    "id": finding_id, "kind": "suspected_omission", "basis": "asr_alignment",
-                    "expected": word.text, "word_id": word.word_id, "sentence_id": word.sentence_id,
-                    "start_offset": word.start, "end_offset": word.end, "context": context,
-                    "audio_url": f"{url}/findings/{finding_id}/audio" if context else None,
-                })
+            differences = [
+                {"kind": "suspected_omission", **_word_location(reference[index]),
+                 "context": _context(index, reference, matched, duration)}
+                for index in omitted
+            ]
+            differences.extend(_spoken_findings(version["body"], reference, result.words, alignment, duration))
+            findings = [{
+                "id": finding_id, "basis": "asr_alignment", **difference,
+                "audio_url": f"{url}/findings/{finding_id}/audio" if difference["context"] else None,
+            } for finding_id, difference in enumerate(differences, start=1)]
             report = {
                 "attempt_id": attempt_id, "article_id": version["article_id"], "version_id": version["version_id"],
                 "scope": "sentence" if retry is not None else "article",
                 "mode": "independent", "created_at": datetime.now(timezone.utc).isoformat(),
                 "duration_seconds": duration, "asr": result.engine, "assessment_version": 1,
                 "transcript": result.text, "recognized_words": [asdict(word) for word in result.words],
-                "audio_url": f"{url}/audio", "findings": findings, "pause_analysis": pause_analysis,
-                "word_timings": _word_timings(version["body"], reference, result.words, stable, duration, url),
+                "audio_url": f"{url}/audio", "findings_version": 2, "findings": findings, "pause_analysis": pause_analysis,
+                "word_timings": _word_timings(version["body"], reference, result.words, alignment.stable_matches,
+                                              duration, url),
             }
             first_attempt_id = None
             if retry is not None:

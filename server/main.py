@@ -18,11 +18,12 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 
 from .asr import MAX_BYTES, AsrUnavailable, RecordingError, clip_recording, clip_recording_samples
 from .comparison import compare_readings
-from .demo import DemoUnavailable
+from .demo import DEFAULT_DEMO_VOICE, DemoUnavailable, DemoVoice
 from .imports import MAX_IMPORT_BYTES, ArticleImportError, preview_document
+from .progress import progress_series, recommended_practice
 from .reading import ReadingAttempts, SentenceRetry, demo_word_timings
 from .speech import SpeechProviders, configured_providers
-from .storage import ArticleStore
+from .storage import ArticleDeleted, ArticleStore
 
 
 _DEFAULT_LOCAL_DIR = Path(__file__).resolve().parents[1] / "local"
@@ -167,14 +168,30 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
 
     @api.post("/api/articles/{article_id}/versions", status_code=201)
     def save_version(article_id: int, data: ArticleInput, store: Store) -> dict:
-        version = store.add_version(article_id, data.title, data.body)
+        try:
+            version = store.add_version(article_id, data.title, data.body)
+        except ArticleDeleted as error:
+            raise HTTPException(409, str(error)) from error
         if version is None:
             raise HTTPException(404, "找不到这篇文章。")
         return version
 
     @api.get("/api/articles")
-    def list_articles(store: Store) -> list[dict]:
-        return store.list_articles()
+    def list_articles(store: Store, deleted: bool = False) -> list[dict]:
+        return store.list_articles(deleted)
+
+    def _set_article_deleted(article_id: int, store: Store, deleted: bool) -> dict:
+        if not store.set_deleted(article_id, deleted):
+            raise HTTPException(404, "找不到这篇文章。")
+        return {"article_id": article_id, "deleted": deleted}
+
+    @api.delete("/api/articles/{article_id}")
+    def delete_article(article_id: int, store: Store) -> dict:
+        return _set_article_deleted(article_id, store, True)
+
+    @api.post("/api/articles/{article_id}/restore")
+    def restore_article(article_id: int, store: Store) -> dict:
+        return _set_article_deleted(article_id, store, False)
 
     @api.get("/api/articles/{article_id}")
     def get_article(article_id: int, store: Store, version_id: int | None = None) -> dict:
@@ -191,9 +208,29 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             raise HTTPException(404, "找不到这篇文章。")
         return page
 
-    def _demo_file(segment: dict) -> Path:
+    @api.get("/api/articles/{article_id}/insights")
+    def article_insights(article_id: int, store: Store, version_id: int | None = None) -> dict:
+        article = get_article(article_id, store, version_id)
+        readings = []
+        acoustic = {}
+        for raw, pronunciation in store.first_reports(article["version_id"]):
+            report = json.loads(raw)
+            readings.append(report)
+            if pronunciation is not None:
+                acoustic[report["attempt_id"]] = json.loads(pronunciation)
+        queue = []
+        if readings and not article.get("deleted"):
+            first = readings[0]
+            retries = [json.loads(item) for item in store.list_retries(first["attempt_id"])]
+            queue = recommended_practice(article, first, retries)
+        return {"version": article["version"], "version_id": article["version_id"],
+                "recommendations": queue, **progress_series(readings, acoustic)}
+
+    def _demo_file(segment: dict, voice: DemoVoice) -> Path:
         try:
-            return demo_audio.wav_for(segment["text"])
+            if voice == DEFAULT_DEMO_VOICE:
+                return demo_audio.wav_for(segment["text"])
+            return demo_audio.wav_for(segment["text"], voice=voice)
         except DemoUnavailable as error:
             raise HTTPException(503, str(error)) from error
         except ImportError as error:
@@ -203,8 +240,9 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             _LOGGER.exception("Could not synthesize demo for segment %s", segment["id"])
             raise HTTPException(500, "生成示范音失败。请查看本机服务日志后重试。") from error
 
-    def _demo_response(segment: dict, track: str | None = None) -> FileResponse:
-        wav = _demo_file(segment)
+    def _demo_response(segment: dict, voice: DemoVoice = DEFAULT_DEMO_VOICE,
+                       track: str | None = None) -> FileResponse:
+        wav = _demo_file(segment, voice)
         if track is not None and wav.stem != track:
             raise HTTPException(409, "示范音已更新，请重新播放。")
         return FileResponse(wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
@@ -214,21 +252,21 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         return demo_word_timings(wav, text, providers.asr)
 
     @api.get("/api/articles/{article_id}/versions/{version_id}/sentences/{sentence_id}/demo")
-    def sentence_demo(article_id: int, version_id: int, sentence_id: int, store: Store) -> FileResponse:
-        return _demo_response(_get_sentence(get_article(article_id, store, version_id), sentence_id))
+    def sentence_demo(article_id: int, version_id: int, sentence_id: int, store: Store,
+                      track: str | None = None, voice: DemoVoice = DEFAULT_DEMO_VOICE) -> FileResponse:
+        return _demo_response(_get_sentence(get_article(article_id, store, version_id), sentence_id), voice, track)
 
     @api.get("/api/articles/{article_id}/versions/{version_id}/retry-segments/{segment_id}/demo")
     def retry_segment_demo(article_id: int, version_id: int, segment_id: int, store: Store,
-                           track: str | None = None) -> FileResponse:
-        return _demo_response(_get_retry_segment(get_article(article_id, store, version_id), segment_id), track)
-
-    @api.get("/api/articles/{article_id}/versions/{version_id}/retry-segments/{segment_id}/demo-track")
-    def retry_segment_demo_track(article_id: int, version_id: int, segment_id: int, store: Store,
-                                 timings: bool = True) -> dict:
+                           track: str | None = None, voice: DemoVoice = DEFAULT_DEMO_VOICE) -> FileResponse:
         segment = _get_retry_segment(get_article(article_id, store, version_id), segment_id)
-        wav = _demo_file(segment)
-        audio_url = api.url_path_for("retry_segment_demo", article_id=article_id, version_id=version_id,
-                                     segment_id=segment_id)
+        return _demo_response(segment, voice, track)
+
+    def _demo_track(segment: dict, audio_path: str, voice: DemoVoice, timings: bool) -> dict:
+        wav = _demo_file(segment, voice)
+        audio_url = f"{audio_path}?track={wav.stem}"
+        if voice != DEFAULT_DEMO_VOICE:
+            audio_url += f"&voice={voice}"
         words = []
         if timings:
             try:
@@ -236,13 +274,41 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             except (AsrUnavailable, RecordingError):
                 pass
             except Exception:
-                _LOGGER.exception("Could not align demonstration for segment %s", segment_id)
-        return {"audio_url": f"{audio_url}?track={wav.stem}", "words": words}
+                _LOGGER.exception("Could not align demonstration for %s", audio_path)
+        return {"audio_url": audio_url, "words": words}
+
+    @api.get("/api/articles/{article_id}/versions/{version_id}/sentences/{sentence_id}/demo-track")
+    def sentence_demo_track(article_id: int, version_id: int, sentence_id: int, store: Store,
+                            timings: bool = True, voice: DemoVoice = DEFAULT_DEMO_VOICE) -> dict:
+        sentence = _get_sentence(get_article(article_id, store, version_id), sentence_id)
+        url = api.url_path_for("sentence_demo", article_id=article_id, version_id=version_id, sentence_id=sentence_id)
+        return _demo_track(sentence, url, voice, timings)
+
+    @api.get("/api/articles/{article_id}/versions/{version_id}/retry-segments/{segment_id}/demo-track")
+    def retry_segment_demo_track(article_id: int, version_id: int, segment_id: int, store: Store,
+                                 timings: bool = True, voice: DemoVoice = DEFAULT_DEMO_VOICE) -> dict:
+        segment = _get_retry_segment(get_article(article_id, store, version_id), segment_id)
+        url = api.url_path_for("retry_segment_demo", article_id=article_id, version_id=version_id, segment_id=segment_id)
+        return _demo_track(segment, url, voice, timings)
+
+    @api.get("/api/articles/{article_id}/versions/{version_id}/words/{word_id}/demo")
+    def word_demo(article_id: int, version_id: int, word_id: int, store: Store,
+                  voice: DemoVoice = DEFAULT_DEMO_VOICE) -> FileResponse:
+        version = get_article(article_id, store, version_id)
+        word = next((segment for segment in version["segments"]
+                     if segment["id"] == word_id and segment["kind"] == "word"), None)
+        if word is None:
+            raise HTTPException(404, "找不到这个版本中的指定单词。")
+        return _demo_response(word, voice)
 
     async def _save_reading(store: Store, version: dict, file: FormUpload,
                             retry: SentenceRetry | None = None) -> dict:
+        if version.get("deleted"):
+            raise HTTPException(409, "请先恢复这篇文章，再继续录音。")
         try:
             return await run_in_threadpool(attempts.create, store, version, file.file, retry=retry)
+        except ArticleDeleted as error:
+            raise HTTPException(409, str(error)) from error
         except RecordingError as error:
             raise HTTPException(422, str(error)) from error
         except AsrUnavailable as error:
@@ -267,6 +333,33 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         if report is None:
             raise HTTPException(404, "找不到这次朗读。")
         return json.loads(report)
+
+    @lru_cache(maxsize=1)
+    def _pronunciation_analyzer():
+        from .pronunciation import PronunciationAnalyzer
+
+        return PronunciationAnalyzer(local_directory)
+
+    @api.get("/api/attempts/{attempt_id}/pronunciation")
+    def saved_pronunciation(attempt_id: str, store: Store) -> dict:
+        get_attempt(attempt_id, store)
+        raw = store.get_pronunciation(attempt_id)
+        return json.loads(raw) if raw is not None else {"status": "not_analyzed", "phones": [], "scores": None}
+
+    @api.post("/api/attempts/{attempt_id}/pronunciation")
+    def analyze_pronunciation(attempt_id: str, store: Store) -> dict:
+        report = get_attempt(attempt_id, store)
+        article = get_article(report["article_id"], store, report["version_id"])
+        audio = attempts.audio_path(attempt_id)
+        if not audio.is_file():
+            raise HTTPException(404, "本机录音文件已移走。")
+        try:
+            result = _pronunciation_analyzer().analyze(audio, report, article["body"])
+            store.save_pronunciation(attempt_id, json.dumps(result, ensure_ascii=False, allow_nan=False))
+        except Exception as error:
+            _LOGGER.exception("Could not analyze acoustic evidence for attempt %s", attempt_id)
+            raise HTTPException(503, "本机发音分析暂不可用，请参阅服务日志。") from error
+        return result
 
     @api.get("/api/articles/{article_id}/history/compare")
     def compare_practice(article_id: int, store: Store,
@@ -328,6 +421,14 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         if finding is None or finding["context"] is None:
             raise HTTPException(404, "这条提示没有可回放的相邻录音。")
         return _excerpt_audio(attempt_id, finding["context"])
+
+    @api.get("/api/attempts/{attempt_id}/phones/{phone_id}/audio")
+    def phone_audio(attempt_id: str, phone_id: int, store: Store) -> Response:
+        result = saved_pronunciation(attempt_id, store)
+        phone = next((item for item in result["phones"] if item["id"] == phone_id), None)
+        if phone is None or not phone.get("context"):
+            raise HTTPException(404, "这个音素没有可回放的原声证据。")
+        return _excerpt_audio(attempt_id, phone["context"])
 
     @api.get("/api/attempts/{attempt_id}/pauses/{pause_id}/audio")
     def pause_audio(attempt_id: str, pause_id: int, store: Store) -> Response:

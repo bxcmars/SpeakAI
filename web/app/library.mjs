@@ -1,4 +1,4 @@
-import { allHistory, getArticle, listArticles } from './api.mjs';
+import { allHistory, deleteArticle, getArticle, listArticles, listDeletedArticles, restoreArticle } from './api.mjs';
 import { formatDate, recentFirst, routeFor } from './model.mjs';
 import { button, el, heading, icon, iconButton, link, select, showError, stat, statusBox } from './ui.mjs';
 
@@ -10,7 +10,8 @@ function readFavorites() {
 }
 
 async function collectArticles() {
-  const articles = await listArticles();
+  const lists = await Promise.all([listArticles(), listDeletedArticles()]);
+  const articles = [...new Map(lists.flat().map(item => [item.article_id, item])).values()];
   const details = [];
   for (let position = 0; position < articles.length; position += 8) {
     const group = articles.slice(position, position + 8);
@@ -20,7 +21,7 @@ async function collectArticles() {
     }));
     details.push(...page);
   }
-  return details;
+  return details.sort((left, right) => right.version_id - left.version_id);
 }
 
 export async function showLibrary(root, { openEditor, reload }) {
@@ -30,7 +31,8 @@ export async function showLibrary(root, { openEditor, reload }) {
   const imported = button('导入文章', 'plus', 'button primary');
   imported.addEventListener('click', () => openEditor(null, 'library'));
   const list = el('div', 'rail-list');
-  const filters = [['all', '全部文章', 'file'], ['recent', '已练习', 'clock'], ['saved', '收藏文章', 'star']];
+  const filters = [['all', '全部文章', 'file'], ['recent', '已练习', 'clock'],
+    ['saved', '收藏文章', 'star'], ['deleted', '已删除', 'close']];
   let filter = 'all';
   const filterButtons = filters.map(([value, label, glyph]) => {
     const control = button(label, glyph, 'rail-link');
@@ -58,19 +60,49 @@ export async function showLibrary(root, { openEditor, reload }) {
   toolbar.append(searchBox, ordering);
   const grid = el('section', 'article-grid');
   grid.setAttribute('aria-label', '文章列表');
+  const feedback = el('p', 'muted');
+  feedback.setAttribute('role', 'status');
+  feedback.hidden = true;
   const loading = el('p', 'panel notice', '正在读取文章…');
   loading.setAttribute('role', 'status');
   grid.append(loading);
-  content.append(head, toolbar, grid);
+  content.append(head, toolbar, feedback, grid);
   layout.append(rail, content);
   root.replaceChildren(layout);
   let articles;
+  const pending = new Set();
 
-  function card(article) {
-    const item = el('article', 'panel article-card');
-    const row = el('div', 'card-title');
-    const name = el('h2', '', article.title);
-    name.dir = 'auto';
+  function deletionControl(article, card) {
+    const restoring = article.deleted;
+    const id = article.article_id;
+    const control = restoring ? button('恢复文章', 'reset') : iconButton('删除文章', 'close');
+    control.disabled = pending.has(id);
+    control.addEventListener('click', async () => {
+      if (pending.has(id) || (!restoring && !window.confirm(`将《${article.title}》移入「已删除」？之后仍可恢复。`))) return;
+      pending.add(id);
+      control.disabled = true;
+      feedback.hidden = true;
+      try {
+        const result = await (restoring ? restoreArticle(id) : deleteArticle(id));
+        article.deleted = result.deleted;
+        feedback.textContent = restoring ? `已恢复《${article.title}》。` : `已将《${article.title}》移入「已删除」。`;
+      } catch (error) {
+        const action = restoring ? '恢复' : '删除';
+        feedback.textContent = `${action}《${article.title}》失败。${error.message}`;
+      } finally {
+        pending.delete(id);
+        if (root.isConnected) {
+          feedback.hidden = false;
+          const refocus = card.contains(document.activeElement) || document.activeElement === document.body;
+          render();
+          if (refocus) filterButtons[filters.findIndex(([value]) => value === filter)].focus();
+        }
+      }
+    });
+    return control;
+  }
+
+  function favoriteControl(article) {
     const favorite = iconButton(favorites.has(article.article_id) ? '取消收藏' : '收藏文章', 'star');
     favorite.setAttribute('aria-pressed', String(favorites.has(article.article_id)));
     favorite.addEventListener('click', () => {
@@ -93,7 +125,15 @@ export async function showLibrary(root, { openEditor, reload }) {
         renderStats();
       }
     });
-    row.append(name, favorite);
+    return favorite;
+  }
+
+  function card(article) {
+    const item = el('article', 'panel article-card');
+    const row = el('div', 'card-title');
+    const name = el('h2', '', article.title);
+    name.dir = 'auto';
+    row.append(name);
     const hasHistory = article.history.length > 0;
     const details = el('div', 'article-meta');
     const badge = el('span', 'badge ' + (hasHistory ? 'complete' : ''), hasHistory ? '已练习' : '未开始');
@@ -103,19 +143,27 @@ export async function showLibrary(root, { openEditor, reload }) {
     excerpt.lang = 'en';
     const activity = el('p', 'activity', hasHistory ? article.history.length + ' 次首读 · ' + formatDate(article.history[0].created_at) : '还没有朗读记录');
     const actions = el('div', 'card-actions');
-    const practice = link('开始练习', routeFor('training', { article: article.article_id }), 'play', 'button primary');
-    const edit = button('查看与编辑', 'edit');
-    edit.addEventListener('click', () => openEditor(article, 'library'));
-    actions.append(practice, edit);
+    const deletion = deletionControl(article, item);
+    if (article.deleted) {
+      actions.append(deletion);
+    } else {
+      name.style.marginRight = 'auto';
+      row.append(favoriteControl(article), deletion);
+      const practice = link('开始练习', routeFor('training', { article: article.article_id }), 'play', 'button primary');
+      const edit = button('查看与编辑', 'edit');
+      edit.addEventListener('click', () => openEditor(article, 'library'));
+      actions.append(practice, edit);
+    }
     item.append(row, details, excerpt, activity, actions);
     return item;
   }
 
   function renderStats() {
+    const active = articles.filter(item => !item.deleted);
     stats.replaceChildren(
-      stat('文章总数', articles.length, 'file'),
-      stat('已练习', articles.filter(item => item.history.length).length, 'play', 'blue'),
-      stat('收藏', articles.filter(item => favorites.has(item.article_id)).length, 'star'),
+      stat('文章总数', active.length, 'file'),
+      stat('已练习', active.filter(item => item.history.length).length, 'play', 'blue'),
+      stat('收藏', active.filter(item => favorites.has(item.article_id)).length, 'star'),
     );
   }
 
@@ -125,7 +173,8 @@ export async function showLibrary(root, { openEditor, reload }) {
     if (!articles) return;
     renderStats();
     const term = search.value.trim().toLocaleLowerCase();
-    const matching = articles.filter(article => {
+    const visible = articles.filter(article => Boolean(article.deleted) === (filter === 'deleted'));
+    const matching = visible.filter(article => {
       if (filter === 'saved' && !favorites.has(article.article_id)) return false;
       if (filter === 'recent' && !article.history.length) return false;
       return article.title.toLocaleLowerCase().includes(term) || article.body.toLocaleLowerCase().includes(term);
@@ -136,7 +185,9 @@ export async function showLibrary(root, { openEditor, reload }) {
     if (ordering.value === 'title') matching.sort((a, b) => a.title.localeCompare(b.title));
     grid.replaceChildren(...matching.map(card));
     if (matching.length) return;
-    if (!articles.length) {
+    if (filter === 'deleted' && !visible.length) {
+      grid.append(statusBox('没有已删除的文章', '删除的文章会出现在这里，可以随时恢复。', 'close'));
+    } else if (!visible.length) {
       const action = button('导入第一篇文章', 'plus', 'button primary');
       action.addEventListener('click', () => openEditor(null, 'library'));
       grid.append(statusBox('文章库还是空的', '导入文件或粘贴英文正文，开始第一次朗读。', 'book', action));

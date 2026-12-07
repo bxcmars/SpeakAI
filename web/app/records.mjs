@@ -1,4 +1,5 @@
-import { allHistory, compareReadings, listArticles } from './api.mjs';
+import { allHistory, compareReadings, listArticles, listDeletedArticles } from './api.mjs';
+import { insightsPanel } from './insights.mjs';
 import { dailyDurations, duration, formatDate, localDay, recentFirst, routeFor } from './model.mjs';
 import { button, el, heading, icon, link, panel, select, showError, stat, statusBox } from './ui.mjs';
 
@@ -211,7 +212,8 @@ export async function showRecords(root, { reload }) {
   const railItem = link('学习记录', '#records', 'chart', 'rail-link');
   railItem.setAttribute('aria-current', 'page');
   const jump = button('对比首读', 'target', 'rail-link record-jump');
-  rail.append(railItem, jump);
+  const practice = button('专项训练', 'target', 'rail-link record-jump');
+  rail.append(railItem, practice, jump);
   const content = el('div', 'workspace records-workspace');
   const head = el('section', 'workspace-heading');
   const tabs = el('div', 'date-tabs');
@@ -235,6 +237,7 @@ export async function showRecords(root, { reload }) {
     return control;
   });
   jump.addEventListener('click', () => compare?.scrollIntoView({ block: 'start' }));
+  practice.addEventListener('click', () => body.querySelector('#practice-insights')?.scrollIntoView({ block: 'start' }));
 
   function render() {
     rangeButtons.forEach((control, index) => control.setAttribute('aria-pressed', String(ranges[index][0] === dateRange)));
@@ -261,7 +264,7 @@ export async function showRecords(root, { reload }) {
         glyph.append(icon('file'));
         const identity = el('div', 'record-title');
         identity.append(el('strong', '', item.title), el('span', 'muted', '第 ' + item.version + ' 版 · 整篇首读'
-          + (item.retry_count ? ' · ' + item.retry_count + ' 次重读' : '')));
+          + (item.retry_count ? ' · ' + item.retry_count + ' 次重读' : '') + (item.deleted ? ' · 文章已删除' : '')));
         const timestamp = el('span', 'record-date', formatDate(item.created_at));
         const time = el('span', 'record-duration', duration(item.duration_seconds));
         const open = link('查看报告', routeFor('training', { article: item.article_id, attempt: item.attempt_id }), 'play');
@@ -276,16 +279,19 @@ export async function showRecords(root, { reload }) {
     }
     compare = comparisonPanel(history, articles);
     compare.id = 'comparison';
-    body.replaceChildren(stats, trend(records), list, compare);
+    body.replaceChildren(stats, trend(records), list, insightsPanel(articles, history, dateRange), compare);
   }
 
   render();
   try {
-    articles = await listArticles();
+    const [active, deleted] = await Promise.all([listArticles(), listDeletedArticles()]);
+    articles = [...active, ...deleted];
     history = [];
     for (let index = 0; index < articles.length; index += 8) {
       const group = articles.slice(index, index + 8);
-      history.push(...(await Promise.all(group.map(article => allHistory(article.article_id)))).flat());
+      const records = await Promise.all(group.map(async article => (await allHistory(article.article_id))
+        .map(record => ({ ...record, deleted: Boolean(article.deleted) }))));
+      history.push(...records.flat());
     }
     history.sort(recentFirst);
     if (root.isConnected) render();

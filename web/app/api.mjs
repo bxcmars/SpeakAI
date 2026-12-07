@@ -12,9 +12,19 @@ const articlePath = id => '/api/articles/' + encodeURIComponent(id);
 const attemptPath = id => '/api/attempts/' + encodeURIComponent(id);
 
 export const listArticles = () => request('/api/articles');
+export const listDeletedArticles = () => request('/api/articles?deleted=true');
 export const getArticle = (id, version) => request(articlePath(id) + (version == null ? '' : '?version_id=' + encodeURIComponent(version)));
 export const getAttempt = id => request(attemptPath(id));
 export const getRetries = id => request(attemptPath(id) + '/retries');
+export const deleteArticle = id => request(articlePath(id), { method: 'DELETE' });
+export const restoreArticle = id => request(articlePath(id) + '/restore', { method: 'POST' });
+export const getPronunciation = (id, signal) => request(attemptPath(id) + '/pronunciation', { signal });
+export const analyzePronunciation = (id, signal) => request(attemptPath(id) + '/pronunciation', { method: 'POST', signal });
+
+export function getInsights(id, version, signal) {
+  const query = version ? '?version_id=' + encodeURIComponent(version) : '';
+  return request(articlePath(id) + '/insights' + query, { signal });
+}
 
 export function saveArticle(articleId, title, body) {
   return request(articleId ? articlePath(articleId) + '/versions' : '/api/articles', {
@@ -30,12 +40,31 @@ export function previewImport(file) {
   return request('/api/imports', { method: 'POST', body: form });
 }
 
-export function demoUrl(article, segment) {
-  return articlePath(article.article_id) + '/versions/' + article.version_id + '/retry-segments/' + segment.id + '/demo';
+function demoPath(article, item, collection) {
+  return articlePath(article.article_id) + '/versions/' + article.version_id + '/' + collection + '/' + item.id + '/demo';
 }
 
-export function getDemoTrack(article, segment, { signal, timings = true }) {
-  return request(demoUrl(article, segment) + '-track' + (timings ? '' : '?timings=false'), { signal });
+function voiceQuery(voice, timings = true) {
+  const query = new URLSearchParams();
+  if (voice !== 'american') query.set('voice', voice);
+  if (!timings) query.set('timings', 'false');
+  return query.size ? '?' + query : '';
+}
+
+export function demoUrl(article, segment, voice = 'american') {
+  return demoSegmentPath(article, segment) + voiceQuery(voice);
+}
+
+function demoSegmentPath(article, segment) {
+  return demoPath(article, segment, segment.kind === 'sentence' ? 'sentences' : 'retry-segments');
+}
+
+export function wordDemoUrl(article, word, voice = 'american') {
+  return demoPath(article, word, 'words') + voiceQuery(voice);
+}
+
+export function getDemoTrack(article, segment, { signal, timings = true, voice = 'american' }) {
+  return request(demoSegmentPath(article, segment) + '-track' + voiceQuery(voice, timings), { signal });
 }
 
 export function submitRecording(file, target) {

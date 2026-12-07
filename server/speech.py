@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Protocol
 
 from .asr import LocalAsr, Transcription
-from .demo import DemoAudio
+from .demo import DEFAULT_DEMO_VOICE, DemoAudio, DemoVoice
 from .pauses import Anchor, analyze_pauses
 from .whisper_cpp import WhisperCppAsr
 
@@ -16,7 +16,7 @@ class Transcriber(Protocol):
 
 
 class Demonstrator(Protocol):
-    def wav_for(self, sentence: str) -> Path: ...
+    def wav_for(self, text: str, *, voice: DemoVoice = DEFAULT_DEMO_VOICE) -> Path: ...
 
 
 PauseAnalyzer = Callable[[Path, list[Anchor], str], dict]
