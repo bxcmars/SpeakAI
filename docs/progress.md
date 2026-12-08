@@ -8,6 +8,7 @@
 2. 把原图保存到项目的 `local/evidence/`。名称含条目 ID 和截图内容，例如 `E001-01-codex-design.png`。各次实验把终端输出、失败现场、复测和网页效果关联到同一个条目。终端截图保留命令与结果，交互原图保存在本机，汇报使用核对过的脱敏副本。
 3. 每个阶段保留能复现的命令、样本编号、代码提交和中间成果。记录实际失败、采用或放弃的替代方案以及复测结果。仍待验证的项目标明状态。日常截图由操作人现场保存。
 4. 第 14–16 教学周按实际日期归档。收到「做报告」后，选择本周条目和有代表性的交互截图，追加到同一份 Word 的末尾。PPT 用逐周进展和少量完整案例串起整个项目。
+5. 每次阶段收尾都更新本页，写明提交、输入、实际结论和待人工验收项。原始界面截图、由实验日志制作的复盘图以及对话文字摘录分别标注来源。
 
 ## 记录字段
 
@@ -333,3 +334,39 @@ python -B .\experiments\pronunciation\compare_phone_ctc.py --model-dir .\local\m
 - 在 Windows 11 22631、Edge `158.0.4370.45` 下，通过 `scripts/start-local.ps1` 和 `node tests/verify_browser_recording.mjs <PowerShell> <Edge> <R02 WAV> <R08 WAV>` 检查浏览器。对比的两次首读使用同一完整的 R02 样本，一份来自模拟麦克风采集，一份直接提交完整 WAV。测试列表显示时长 `11.3` 和 `10.0` 秒、识别词数 `14` 和 `13`。核对两份完整录音、点击同页片段时暂停整段播放、旧文章版本提示，以及返回历史后刷新重读次数。结果在 `local/cache/app/browser-recording-1796464667458/acceptance.json`。
 - 疑似漏读按原版词和字符区间配对。同一处在另一轮有匹配词时间时，可回听对应片段。识别词速按整个录音时长估算。这些数据用于结合原声核对转写。
 - 应用 51 项、ASR 19 项、TTS 3 项、音素 4 项、Node 3 项及 `pip check` 通过。Git 状态、差异、提交号和本机数据忽略规则已核对。默认本机服务已更新，现有旧首读对比返回模型配置缺失。原首读及第三次正式重读的 WAV 哈希与保存文件一致。启动记录在 `local/cache/app/reading-comparison-live-20261205T095756953Z/running.json`。
+
+## E024 · 2026-12-05 至 12-06 · 正式前端、断网验收与逐词高亮
+
+- 依据三张参考图实现朗读训练、文章库和学习记录，复用已有的导入、示范、录音回听、停顿、重读和历史接口。阶段提交为 `5ef1f82`。之后的 `0047d61` 用示范 WAV 自身的词时间驱动高亮、暂停、拖动、变速和正文滚动。两项成果随 PR #18 整合入 `main`（`6c4b771`）。[前端验收](../design-qa.md) · [PR #16](https://github.com/bxcmars/SpeakAI/pull/16) · [PR #17](https://github.com/bxcmars/SpeakAI/pull/17) · [PR #18](https://github.com/bxcmars/SpeakAI/pull/18)
+- AI 按用户参考图整理布局和验收用例，评分区采用实际可回听的指标。Windows 11、`SpeakAI` Python 3.12.16 和 Edge `158.0.4370.45` 下，用已有的 R02、R08 真人录音作为模拟麦克风输入，四种视口覆盖三页共 12 项布局检查。用户要求断网复跑，实际断开外网后完成新练习、服务重启和回放，网络随后恢复。断网结果记录的是 `5ef1f82` 当时的版本；逐词高亮另核对了 6 个词、0.75×、拖动与切句。整合阶段通过 53 项应用测试、26 项模型实验测试和 8 项 Node 测试。
+- 网页原图归档为 `local/evidence/E024-01-training.png`、`E024-02-library.png` 和 `E024-03-records.png`。断网与恢复回执为 `E024-04-offline-run.json`，其网页原图与回放核对来自 `local/cache/app/frontend-1796475449458/`。第二台 Windows 电脑的部署复现仍待现场验收。
+
+## E025 · 2026-12-07 至 12-08 · 根路径、朗读问题回听与学习功能扩展
+
+- 用户要求直接输入 `127.0.0.1:8765`。提交 `26ae3a2` 让根路径的 GET、HEAD 返回 307 跳转到 `/app/`，默认端口实测最终返回 200。提交 `d465b0d` 接入疑似替换、重复、增读的原声回听，扩展示范音的英美音色、段落与全文续播、单词播放和高亮，并完成按薄弱点重练、历史趋势和文章删除与恢复。此前两项 PR 的合入路径最终由 PR #23 进入 `main`，合并提交为 `0babc37`。[PR #19](https://github.com/bxcmars/SpeakAI/pull/19) · [PR #20](https://github.com/bxcmars/SpeakAI/pull/20) · [PR #23](https://github.com/bxcmars/SpeakAI/pull/23)
+- AI 将用户的剩余功能截图拆为可验证入口。用 faster-whisper 处理既有真人样例 R03、R04、R05，分别得到 `notice → count`、`notice notice` 和增读 `quickly`，逐采样核对回放。whisper.cpp 把 R03 转写为 `kinda`，保留这个引擎差异。Edge `158.0.4370.61` 用 R02、R08 验证首读、回听、重练、重启、文章恢复和 12 个布局。根路径阶段 54 项测试通过，功能扩展阶段 79 项 Python、8 项 Node 测试通过。[正式网页扩展验收](../design-qa.md#朗读与学习功能扩展)
+- 示范高亮和扩展训练页原图为 `local/evidence/E025-01-demo-word-highlight.png`、`E025-02-training-expanded.png`。浏览器回执和根路径访问日志为 `E025-03-edge-acceptance.json`、`E025-04-root-redirect.log`。
+
+## E026 · 2026-12-08 · SpeechOcean762 短句评分与证据降级
+
+- 用户指定复用现有本机 HuBERT、报告和测试，按官方说话者分组校准。`05a0270` 与 `2c4fdc7` 接入短句范围和离线数据转换。沿用五位独立专家标注，保留原始标签和逐音素类别。官方训练与测试各 2,500 条、125 位说话者，未发现跨组说话者或音频重复。正式短句与整篇朗读分别校准，原有语速、停顿及回放保留。[PR #21](https://github.com/bxcmars/SpeakAI/pull/21) · [转换和复跑命令](../experiments/pronunciation/README.md#speechocean762-短句评分)
+- 沿用原门槛。测试组在旧模型适用范围内，发音准确度、综合分、元音和辅音依次有 635、631、604、634 条可比样本，PCC 分别为 0.304、0.515、0.247、0.205，MAE 分别为 6.08、5.55、2.66、1.63 分。四个维度均未达启用标准。AI 检查排除原因时保留 ASR 词时间、词典覆盖和配对证据数据，避免把非适用录音计成有效评分。
+- 107 项 Python 和 19 项 Node 测试通过。Edge 对真实短句 `000010011` 显示声学证据不足，对 `013090179` 显示等待校准，继续展示可用反馈。原图为 `local/evidence/E026-01-short-insufficient-evidence.png`、`E026-02-short-awaiting-calibration.png`，官方审计为 `E026-03-official-short-audit.json`；原始 Edge 回执在 `local/cache/app/frontend-1796693942580/acceptance.json`。
+
+## E027 · 2026-12-08 · Pronunciada 三种精度专项验证
+
+- 用户指定集中验证 Pronunciada。独立实验提交 `2896179`，基于 PR #21，使用 Windows 11 23H2、`SpeakAI` Python 3.12.16、ONNX Runtime 1.32.0 CPU。按用户确认将安装包和权重保存在 `local/models/pronunciada/` 并校验 SHA-256，实验环境隔离安装。使用同一批 128 条官方训练样本对比 Q4、FP16 和 FP32，按两个句级维度的平均 MAE 锁定 FP16，再完成官方测试。AI 核对上游模型选择记录后，将 SpeechOcean762 作为同集复现，分开记录本机真人案例。[PR #22](https://github.com/bxcmars/SpeakAI/pull/22) · [完整实验报告与命令](../experiments/pronunciation/pronunciada-evaluation.md)
+- 新旧模型在各维度的同一有效样本上对照。发音准确度 MAE `6.08 → 4.55`，综合分 `5.55 → 4.65`，元音 `2.45 → 3.47`，辅音 `1.61 → 2.39`。句级准确度在官方全测试组覆盖 `2,497/2,500`。完全错配文本仍可生成原生分，成为下一阶段的有效性反例。正式启用维度为 0。126 项 Python、19 项 Node 和现有网页 Edge 回归通过。
+- `local/evidence/E027-01-installation.png` 与 `E027-02-offline-inference.png` 由实际本机安装/推理日志排版生成，原终端输出与门槛审计归档为 `E027-03-windows-installation.txt`、`E027-04-release-gate.json`。全量指标和逐说话者统计在 `local/reports/pronunciada/official-fp16.metrics.json`。
+
+## E028 · 2026-12-08 · 本机影子评测、最少人工验证与自然长文对照
+
+- 用户将独立验证改为复用公开标注、自动异常和六条真人端到端验收。提交 `e25d718` 将固定 Pronunciada 1.3.0 FP16 接到首读和重练后的离线影子任务。AI 审查用实际对齐逻辑复现重复词里漏掉一词仍可能通过的歧义，加入有序词核对。原有 ASR 误把 `aloud` 等词识别错的正常录音仍会被误拒，已留作反例。综合分单独列出，雷达保持至少三个有效能力轴，Pronunciada 正式启用维度仍为 0。[PR #24](https://github.com/bxcmars/SpeakAI/pull/24) · [影子评测报告](../experiments/pronunciation/pronunciada-shadow-results.md)
+- 16/16 项自动对照通过。完全错配的原生准确度、综合分仍为 `34.24`、`29.76`，应用拒绝产生有效影子分。四种内容改动都给出了预期原文位置和可播放 WAV。两段 LibriSpeech-Long 连续录音最终有效覆盖 `179/184` 和 `171/243` 词，分窗口后的峰值内存为约 `569–598 MiB`，整段直跑为 `1.92–4.01 GiB`。L2-ARCTIC 的小样本音素错误召回率为 `1.35%`；OpenEnded 的 12 条自由回答实验，两轴置信区间均跨零。长文本实验验证了处理能力，全文分数仍缺独立标签。[公开语料与复现](../experiments/pronunciation/pronunciada-public-validation.md)
+- 144 项 Python、19 项 Node 测试通过。Windows Edge 的 `tests/verify_frontend.mjs` 用 R02、R08 通过 12 个布局检查和 3 条私有回执核对。`local/evidence/E028-01-ai-development-review.png` 是实验复盘图，`E028-02-shadow-edge-training.png` 是实际 Edge 原图，`E028-03-shadow-edge-acceptance.json` 和 `E028-04-robustness-audit.json` 是源回执的校验副本。自然长文和 OpenEnded 的复跑结果在 `local/reports/pronunciada/long-natural-comparison-final.json` 与 `openended-transfer-verified.json`。
+- 实体麦克风验收实例已导入两篇稿件。本次补记时重新运行 `python -B -m experiments.pronunciation.pronunciada_acceptance`，短文组 `0/4`、长文组 `0/2`，P01–P06 仍待录制和回听。正式评分继续等待足够独立证据和人工审查。[六条录音指南](../experiments/pronunciation/pronunciada-acceptance/README.md)
+
+### E024–E028 课程报告取材
+
+- 周报可按实际日期引用 E024–E028，分别写页面验收、功能扩展、短句门槛核对、模型选型和影子接入。两条适合展示的排错链是 E026 的短句回退，以及 E027 到 E028 的「错配原文仍出分 → 有序对齐检查 → 自动对照复测」。写长文结果时引用 E028 的定稿覆盖率和内存。
+- 本机归档清单 `local/evidence/E024-E028-checksums.csv` 记录 20 项证据的来源、SHA-256、大小及 PNG 尺寸，其中 11 张图片通过格式核对。`local/evidence/E027-E028-codex-excerpts.md` 保留真实对话的文字摘录和消息 ID。课程要求的 Codex 窗口原图仍待从原对话手动截取，复盘图和 Edge 原图各自有来源标记。
