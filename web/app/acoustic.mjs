@@ -14,6 +14,9 @@ const scoreMessages = {
   invalid_calibration: '本机评分校准文件无法读取。',
   calibration_mismatch: '本机评分校准与本次录音的范围或分析设置不匹配。',
   calibration_not_applicable: '本机校准与本次录音的模型设置或证据范围不匹配。',
+  no_validated_dimensions: '本机校准文件里没有通过验证的维度。',
+  outside_feature_range: '本次录音的声学特征超出评分校准的范围。',
+  insufficient_axis_evidence: '本次录音缺少评分维度所需的声学证据。',
 };
 const axisMessages = {
   not_validated: '尚未通过评分校准。',
@@ -22,7 +25,7 @@ const axisMessages = {
 };
 const exclusionMessages = {
   too_few_reference_words: '目标词数少于校准要求',
-  insufficient_dictionary_coverage: '目标词在发音词典中的覆盖不足',
+  insufficient_dictionary_coverage: '同时有可靠词时间和词典读法的目标词不足',
   insufficient_word_evidence: '可定位的目标词证据不足',
   too_few_target_phones: '目标音素数少于校准要求',
   insufficient_paired_phones: '可配对的音素证据不足',

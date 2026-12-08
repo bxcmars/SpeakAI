@@ -247,6 +247,7 @@ async function verifyShortSentenceScoring() {
   assert.equal(wholeArticle.scores, null);
 
   let scored;
+  let missingCalibration;
   if (calibrationAxes.length) {
     const candidates = recordings.filter(record => wordCount(record) >= 6 && wordCount(record) <= 14)
       .sort((left, right) => meanAccuracy(right) - meanAccuracy(left));
@@ -258,12 +259,19 @@ async function verifyShortSentenceScoring() {
       }
     }
     assert.ok(scored, 'at least one saved recording can display enabled scores');
+  } else {
+    const supported = recordings.find(record => record.id === '013090179');
+    if (supported) {
+      missingCalibration = await analyze(supported);
+      assert.equal(missingCalibration?.result.score_reason, 'short_sentence_calibration_required');
+      assert.equal(missingCalibration.result.scores, null);
+    }
   }
 
   return browser('official-short-sentence', fallback.audio, async page => {
     await page.viewport(1440, 900);
     await page.waitFor('.article-card');
-    for (const [label, analysis] of [['fallback', fallback], ['validated', scored]]) {
+    for (const [label, analysis] of [['fallback', fallback], ['without-calibration', missingCalibration], ['validated', scored]]) {
       if (!analysis) continue;
       await page.evaluate('location.hash = ' + JSON.stringify('#training?attempt=' + analysis.id));
       await until(() => page.evaluate('document.querySelector(".report-content select")?.value === '
@@ -284,6 +292,7 @@ async function verifyShortSentenceScoring() {
       await page.screenshot('official-short-' + label);
     }
     return { officialFallback: fallback.utterance, fallbackReason: fallback.result.score_reason,
+      officialAwaitingCalibration: missingCalibration?.utterance,
       officialScored: scored?.utterance, displayedAxes: Object.keys(scored?.result.scores?.basis ?? {}) };
   });
 }
