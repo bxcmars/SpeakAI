@@ -415,6 +415,13 @@ function recognizerChanged(firstModel, nextModel) {
     && JSON.stringify(firstModel[key]) !== JSON.stringify(nextModel[key]));
 }
 
+function findingDescription(finding) {
+  if (finding.kind === 'suspected_substitution') return '疑似替换 ' + finding.expected + ' → ' + finding.spoken;
+  if (finding.kind === 'suspected_repetition') return '疑似重复 ' + finding.spoken;
+  if (finding.kind === 'suspected_addition') return '疑似增读 ' + finding.spoken;
+  return '疑似漏读 ' + finding.expected;
+}
+
 function showReports() {
   const firstReport = byId('first-report');
   const retryReports = byId('retry-reports');
@@ -428,11 +435,11 @@ function showReports() {
   showRecognizer(firstReport, first);
   line(firstReport, 'p', `转写：${first.transcript}`);
   showWordPlayback(firstReport, first, article.body, '完整首读');
-  if (first.findings.length === 0) line(firstReport, 'p', '未标出疑似漏读。可在上方直接选择要重读的句子。');
+  if (first.findings.length === 0) line(firstReport, 'p', '未标出疑似朗读问题。可在上方直接选择要重读的句子。');
   for (const finding of first.findings) {
     const wording = finding.context?.text ? ` · 回放 ${finding.context.text}` : '';
-    line(firstReport, 'p', `疑似漏读 ${finding.expected}${wording}`);
-    if (finding.audio_url) audio(firstReport, `${finding.expected} 相邻录音`, finding.audio_url);
+    line(firstReport, 'p', findingDescription(finding) + wording);
+    if (finding.audio_url) audio(firstReport, `${finding.expected ?? finding.spoken} 相邻录音`, finding.audio_url);
     const segment = article.retry_segments.find(item => item.start <= finding.start_offset && finding.end_offset <= item.end);
     if (segment) {
       const retry = line(firstReport, 'button', '重读所在句');
@@ -457,8 +464,8 @@ function showReports() {
     showWordPlayback(retryReports, retry, retry.sentence_text, `重练 ${index + 1} 录音`, retry.start_offset);
     for (const finding of retry.findings) {
       const context = finding.context?.text ? ` · 回放 ${finding.context.text}` : '';
-      line(retryReports, 'p', `重读疑似漏读 ${finding.expected}${context}`);
-      if (finding.audio_url) audio(retryReports, `重读 ${finding.expected} 相邻录音`, finding.audio_url);
+      line(retryReports, 'p', '重读' + findingDescription(finding) + context);
+      if (finding.audio_url) audio(retryReports, `重读 ${finding.expected ?? finding.spoken} 相邻录音`, finding.audio_url);
     }
     showPauses(retryReports, retry);
   }

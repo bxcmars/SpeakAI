@@ -1,0 +1,123 @@
+"""Build practice recommendations and comparable history from saved evidence."""
+
+from collections import Counter, defaultdict
+from math import isfinite
+
+from .comparison import _incompatible, _recorded_model
+
+
+ISSUE_KINDS = {"suspected_omission", "suspected_substitution", "suspected_repetition", "suspected_addition"}
+
+
+def _segment_for(segments: list[dict], finding: dict) -> dict | None:
+    start, end = finding.get("start_offset"), finding.get("end_offset")
+    if type(start) is not int or type(end) is not int or start < 0 or end < start:
+        return None
+    for segment in segments:
+        if segment["start"] <= start < segment["end"] and end <= segment["end"]:
+            return segment
+    if start == end and segments:
+        return min(segments, key=lambda segment: min(abs(start - segment["start"]), abs(start - segment["end"])))
+    return None
+
+
+def _issues(report: dict) -> list[dict]:
+    return [item for item in (report.get("findings") or []) if item.get("kind") in ISSUE_KINDS]
+
+
+def recommended_practice(article: dict, first: dict, retries: list[dict]) -> list[dict]:
+    segments = article["retry_segments"]
+    targets = defaultdict(list)
+    for finding in _issues(first):
+        segment = _segment_for(segments, finding)
+        if segment is not None:
+            targets[segment["id"]].append(finding)
+
+    queues = []
+    for segment in segments:
+        issues = targets.get(segment["id"])
+        if not issues:
+            continue
+        latest = next((retry for retry in reversed(retries)
+                       if retry.get("retry_segment_id") == segment["id"] or
+                       (retry.get("start_offset"), retry.get("end_offset")) == (segment["start"], segment["end"])), None)
+        if (latest and _recorded_model(first) is not None and _recorded_model(first) == _recorded_model(latest)
+                and first.get("assessment_version") == latest.get("assessment_version")
+                and latest.get("recognized_words") and isinstance(latest.get("findings"), list)):
+            original = issues
+            issues = _issues(latest)
+            unresolved = {row["expected"] for row in latest.get("comparison", [])
+                          if row.get("retry_status") == "unconfirmed"}
+            represented = {item.get("expected") for item in issues}
+            issues += [item for item in original if item.get("expected") in unresolved - represented]
+            if latest.get("findings_version", 1) < first.get("findings_version", 1):
+                issues += [item for item in original if item["kind"] != "suspected_omission"]
+        if not issues:
+            continue
+        queues.append({
+            "article_id": article["article_id"], "title": article["title"], "version_id": article["version_id"],
+            "attempt_id": first["attempt_id"], "segment_id": segment["id"], "text": segment["text"],
+            "issues": [{"kind": item["kind"], "expected": item.get("expected"), "spoken": item.get("spoken"),
+                        "audio_url": item.get("audio_url")} for item in issues],
+        })
+    return sorted(queues, key=lambda row: (-len(row["issues"]), row["segment_id"]))[:8]
+
+
+def _measure(value) -> float | None:
+    return value if type(value) in (int, float) and isfinite(value) and value >= 0 else None
+
+
+def _pause_identity(report: dict) -> tuple | None:
+    pauses = report.get("pause_analysis") or {}
+    if pauses.get("status") != "measured" or not isinstance(pauses.get("pauses"), list):
+        return None
+    if not pauses.get("basis") or _measure(pauses.get("minimum_seconds")) is None:
+        return None
+    return pauses["basis"], pauses["minimum_seconds"]
+
+
+def _recent_comparable_basis(identities):
+    usable = [identity for identity in identities if identity is not None]
+    counts = Counter(usable)
+    return next((identity for identity in usable if counts[identity] >= 2), usable[0] if usable else None)
+
+
+def progress_series(reports: list[dict], acoustic: dict[str, dict]) -> dict:
+    groups: list[list[dict]] = []
+    for report in reports:
+        if not report.get("created_at") or _incompatible(report, report) is not None:
+            continue
+        group = next((group for group in groups if _incompatible(group[0], report) is None), None)
+        if group is None:
+            groups.append([report])
+        else:
+            group.append(report)
+    if not groups:
+        return {"points": [], "excluded": len(reports)}
+    comparable = next((group for group in groups if len(group) >= 2), groups[0])
+    pause_basis = _recent_comparable_basis(_pause_identity(report) for report in comparable)
+    stored_scores = [(acoustic.get(report["attempt_id"], {}).get("scores") or {}) for report in comparable]
+    score_basis = _recent_comparable_basis(score.get("calibration_id") for score in stored_scores)
+    points = []
+    for report, score in zip(reversed(comparable), reversed(stored_scores), strict=True):
+        duration = _measure(report.get("duration_seconds"))
+        words = report.get("recognized_words")
+        pause_seconds = None
+        if pause_basis and _pause_identity(report) == pause_basis:
+            measured = [_measure(pause.get("duration_seconds")) for pause in report["pause_analysis"]["pauses"]]
+            if all(value is not None for value in measured):
+                pause_seconds = round(sum(measured), 3)
+        score = score if score_basis and score.get("calibration_id") == score_basis else {}
+        dimensions = score.get("dimensions") or {}
+        issues = _issues(report) if isinstance(report.get("findings"), list) else None
+        finding_version = report.get("findings_version", 1)
+        points.append({
+            "attempt_id": report["attempt_id"], "created_at": report["created_at"],
+            "recognized_wpm": round(60 * len(words) / duration, 1) if duration and isinstance(words, list) else None,
+            "omission_count": sum(item["kind"] == "suspected_omission" for item in issues) if issues is not None else None,
+            "issue_count": len(issues) if issues is not None and finding_version == 2 else None,
+            "pause_seconds": pause_seconds,
+            "pronunciation_accuracy": score.get("pronunciation_accuracy"), "overall": score.get("overall"),
+            "vowels": dimensions.get("vowels"), "consonants": dimensions.get("consonants"),
+        })
+    return {"points": points, "excluded": len(reports) - len(comparable)}

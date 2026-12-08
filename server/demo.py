@@ -1,4 +1,4 @@
-"""Generate and cache sentence demonstrations with the local Kokoro model."""
+"""Generate and cache demonstrations with the local Kokoro model."""
 
 from hashlib import file_digest, sha256
 from importlib.metadata import version
@@ -7,11 +7,16 @@ import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
+from typing import Literal
 import wave
 
 
-_VOICE = "af_heart"
-_LANGUAGE = "en-us"
+DemoVoice = Literal["american", "british"]
+DEFAULT_DEMO_VOICE: DemoVoice = "american"
+_VOICES = {
+    "american": ("af_heart", "en-us"),
+    "british": ("bf_emma", "en-gb"),
+}
 _SPEED = 1.0
 
 
@@ -56,14 +61,13 @@ class DemoAudio:
             },
             "assets": assets,
             "device": "cpu",
-            "voice": _VOICE,
-            "language": _LANGUAGE,
             "speed": _SPEED,
             "format_version": 1,
         }
 
-    def wav_for(self, sentence: str) -> Path:
-        text = sentence.strip()
+    def wav_for(self, text: str, *, voice: DemoVoice = DEFAULT_DEMO_VOICE) -> Path:
+        text = text.strip()
+        speaker, language = _VOICES[voice]
         with self._lock:
             stamp = self._asset_stamp()
             if stamp != self._asset_state:
@@ -71,15 +75,16 @@ class DemoAudio:
                 self._verify_assets(stamp)
                 self._model = None
                 self._asset_state = stamp
-            cache_key = json.dumps([self._signature, text], sort_keys=True, ensure_ascii=False)
+            signature = {**self._signature, "voice": speaker, "language": language}
+            cache_key = json.dumps([signature, text], sort_keys=True, ensure_ascii=False)
             path = self._audio_dir / f"{sha256(cache_key.encode('utf-8')).hexdigest()}.wav"
             if not path.is_file():
-                wav = self._synthesize(text)
+                wav = self._synthesize(text) if voice == DEFAULT_DEMO_VOICE else self._synthesize(text, voice=voice)
                 self._verify_assets(stamp)
                 self._save_wav(path, wav)
             return path
 
-    def _synthesize(self, text: str) -> bytes:
+    def _synthesize(self, text: str, *, voice: DemoVoice = DEFAULT_DEMO_VOICE) -> bytes:
         import numpy as np
         import onnxruntime as ort
         from kokoro_onnx import Kokoro
@@ -88,9 +93,10 @@ class DemoAudio:
             weights, voices = map(str, self._model_files)
             session = ort.InferenceSession(weights, providers=["CPUExecutionProvider"])
             self._model = Kokoro.from_session(session, voices)
-        samples, rate = self._model.create(text, voice=_VOICE, speed=_SPEED, lang=_LANGUAGE)
+        speaker, language = _VOICES[voice]
+        samples, rate = self._model.create(text, voice=speaker, speed=_SPEED, lang=language)
         if not samples.size:
-            raise ValueError("句子未生成可播放的音频。")
+            raise ValueError("文本未生成可播放的音频。")
         pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype("<i2").tobytes()
         buffer = BytesIO()
         with wave.open(buffer, "wb") as audio:
