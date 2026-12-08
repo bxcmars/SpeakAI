@@ -2,18 +2,38 @@ from io import StringIO
 import json
 from pathlib import Path
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import mock_open, Mock, patch
 
 import numpy as np
 
 from server.asr import RATE
 from server.pronunciation import (
-    PronunciationAnalyzer, _HuBERT, _Window, _decode, _evidence, _windows, unavailable,
+    PronunciationAnalyzer, _HuBERT, _Window, _decode, _evidence, _score_exclusions, _scope_for, _windows, unavailable,
 )
-from server.pronunciation_calibration import CalibrationError, calibrated_scores, fit_calibration
+from server.pronunciation_calibration import CalibrationError, calibrated_scores, evaluate_calibration, fit_calibration
 
 
 class PronunciationEvidenceTests(unittest.TestCase):
+    def test_short_scope_requires_exact_sentence_and_recording_limits(self):
+        text = "First we read quietly together. Then we listen and practice again."
+        start = text.index("Then")
+        report = {"scope": "sentence", "start_offset": start, "end_offset": len(text)}
+        self.assertEqual(_scope_for(report, text, 4 * RATE), ("short_sentence", None))
+        self.assertEqual(_scope_for({"scope": "article"}, text, 4 * RATE), ("article", None))
+        self.assertEqual(_scope_for(report | {"start_offset": start + 5}, text, 4 * RATE),
+                         ("short_sentence", "short_sentence_out_of_scope"))
+        self.assertEqual(_scope_for(report, text, 15 * RATE + 1),
+                         ("short_sentence", "short_sentence_out_of_scope"))
+        long = " ".join(["word"] * 21)
+        self.assertEqual(_scope_for(report | {"start_offset": 0, "end_offset": len(long)}, long, RATE),
+                         ("short_sentence", "short_sentence_out_of_scope"))
+
+    def test_coverage_exclusions_identify_the_failed_requirements(self):
+        coverage = {"target_words": 6, "timed_words": 5, "dictionary_words": 5, "words_with_evidence": 4,
+                    "target_phones": 15, "paired_phones": 6}
+        self.assertEqual(_score_exclusions(coverage), ["insufficient_dictionary_coverage",
+                         "insufficient_word_evidence", "too_few_target_phones", "insufficient_paired_phones"])
+
     def test_dictionary_preserves_both_weighted_and_unweighted_phone_sequences(self):
         labels = {label: index for index, label in enumerate("EY T ER N UW AE V EH R D [PAD]".split())}
         config = {"pad_token_id": labels["[PAD]"], "vocab_size": len(labels),
@@ -141,6 +161,76 @@ class CalibrationTests(unittest.TestCase):
         self.assertAlmostEqual(scores["overall"], 56.0)
         self.assertAlmostEqual(scores["pronunciation_accuracy"], 60.0)
         self.assertIsNone(calibrated_scores(calibration, pipeline_id, {"phone_agreement": .65})["overall"])
+
+    def test_short_calibration_is_never_used_for_an_article_and_reports_axis_reasons(self):
+        pipeline = "1" * 64
+        calibration = fit_calibration(self.examples(), pipeline, "2" * 64,
+                                      scope="short_sentence", dataset="speechocean762")
+        features = {"phone_agreement": .65}
+        self.assertIsNone(calibrated_scores(calibration, pipeline, features))
+        self.assertEqual(evaluate_calibration(calibration, pipeline, features, scope="article")[2], "calibration_mismatch")
+        scores, reasons, status = evaluate_calibration(calibration, pipeline, features, scope="short_sentence")
+        self.assertEqual(status, "held_out_speakers")
+        self.assertEqual(scores["pronunciation_accuracy"], 60)
+        self.assertEqual(reasons["vowels"], "not_validated")
+        _, reasons, status = evaluate_calibration(calibration, pipeline, {"phone_agreement": .99}, scope="short_sentence")
+        self.assertEqual(status, "outside_feature_range")
+        self.assertEqual(reasons["pronunciation_accuracy"], "outside_feature_range")
+
+    def test_holdout_metrics_remain_visible_for_a_failed_data_gate(self):
+        samples = self.examples()
+        train = [row for row in samples if row["split"] == "train"]
+        holdout = [row for row in samples if row["split"] == "holdout"][:12]
+        model = fit_calibration(train + holdout, "1" * 64, "2" * 64, scope="short_sentence")
+        audit = model["audit"]["pronunciation_accuracy"]
+        self.assertEqual(audit["reason"], "insufficient_rated_data")
+        self.assertEqual(audit["holdout"]["observations"], 12)
+        self.assertIn("too_few_recordings", audit["gate_failures"]["holdout"])
+        self.assertAlmostEqual(audit["holdout"]["mae"], 0.0)
+        self.assertNotIn("pronunciation_accuracy", model["models"])
+
+    def test_release_feature_support_depends_only_on_training(self):
+        rows = self.examples()
+        shrunk = []
+        for row in rows:
+            if row["split"] == "holdout":
+                features = row["features"] | {"phone_agreement": row["features"]["phone_agreement"] * .92 + .045}
+                ratings = [{"rater": "first", "pronunciation_accuracy": 20 + 60 * features["phone_agreement"]},
+                           {"rater": "second", "pronunciation_accuracy": 22 + 60 * features["phone_agreement"]}]
+                row = row | {"features": features, "ratings": ratings}
+            shrunk.append(row)
+        original = fit_calibration(rows, "1" * 64, "2" * 64)["models"]["pronunciation_accuracy"]
+        narrower_holdout = fit_calibration(shrunk, "1" * 64, "3" * 64)["models"]["pronunciation_accuracy"]
+        self.assertEqual(original["support"], narrower_holdout["support"])
+
+    def test_holdout_gate_counts_only_recordings_the_release_can_score(self):
+        changed, holdout_index = [], 0
+        for row in self.examples():
+            if row["split"] == "holdout":
+                agreement = .55 if holdout_index == 0 else .03 if holdout_index % 2 else .96
+                holdout_index += 1
+                row = row | {"features": row["features"] | {"phone_agreement": agreement},
+                             "ratings": [{"rater": "first", "pronunciation_accuracy": 20 + 60 * agreement},
+                                         {"rater": "second", "pronunciation_accuracy": 22 + 60 * agreement}]}
+            changed.append(row)
+        calibrated = fit_calibration(changed, "1" * 64, "2" * 64)
+        self.assertNotIn("pronunciation_accuracy", calibrated["models"])
+        audit = calibrated["audit"]["pronunciation_accuracy"]["holdout"]
+        self.assertEqual(audit["observations"], 1)
+        self.assertEqual(audit["outside_training_support"], 23)
+
+    def test_applies_only_the_file_for_the_recording_scope(self):
+        analyzer = PronunciationAnalyzer(Path("unused-in-test"))
+        features = {"phone_agreement": .65}
+        source = mock_open(read_data=b'{"scope":"short_sentence"}')
+        with patch.object(Path, "open", source), patch("server.pronunciation.evaluate_calibration",
+                                                      return_value=({"basis": {}}, {}, "held_out_speakers")):
+            result = {}
+            analyzer._apply_calibration(result, "short_sentence", "u" * 64, features)
+            self.assertEqual(source.call_args.args, ("rb",))
+            self.assertEqual(result["score_status"], "validated")
+        self.assertEqual(analyzer._calibrations["short_sentence"].name, "short-sentence-calibration.json")
+        self.assertEqual(analyzer._calibrations["article"].name, "score-calibration.json")
 
     def test_speaker_overlap_blocks_calibration_even_when_the_metrics_fit(self):
         rows = self.examples()

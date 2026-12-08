@@ -1,12 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { countReadingTokens, dailyDurations, findRetrySegment, parseRoute, partitionText, readingParts } from '../web/app/model.mjs';
+import { countReadingTokens, dailyDurations, findRetrySegment, parseRoute, partitionText, readingParts, routeFor } from '../web/app/model.mjs';
 
 test('history routes preserve a retry segment at character offset zero', () => {
   assert.deepEqual(parseRoute('#training?article=2&attempt=old&segment=0'), {
-    page: 'training', article: '2', attempt: 'old', segment: 0,
+    page: 'training', article: '2', attempt: 'old', segment: 0, sentence: null,
   });
   assert.equal(parseRoute('#training?segment=bad').segment, null);
+});
+
+test('training routes round-trip a complete sentence independently of punctuation segments', () => {
+  const route = routeFor('training', { article: 2, attempt: 'first', sentence: 17 });
+  assert.deepEqual(parseRoute(route), {
+    page: 'training', article: '2', attempt: 'first', segment: null, sentence: 17,
+  });
+  for (const sentence of ['', '-1', '1.5', '9007199254740992']) {
+    assert.equal(parseRoute('#training?sentence=' + sentence).sentence, null);
+  }
 });
 
 test('word locations use Unicode characters, preserving punctuation, forms, and surrounding text', () => {
