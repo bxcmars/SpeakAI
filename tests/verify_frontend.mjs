@@ -303,6 +303,30 @@ function recordAcceptance(result) {
   console.log(JSON.stringify(summary, null, 2));
 }
 
+async function verifyShadow(attemptIds) {
+  if (process.env.SPEAKAI_PRONUNCIADA_SHADOW !== '1') return {};
+  const shadowReceipts = [];
+  for (const id of attemptIds) {
+    const filename = join(data, 'reports', 'pronunciada', 'shadow', id + '.json');
+    const receipt = await until(() => {
+      if (!existsSync(filename)) return false;
+      const row = JSON.parse(readFileSync(filename, 'utf8'));
+      return row.status === 'queued' ? false : row;
+    }, 'private shadow receipt ' + id, 90000);
+    assert.equal(receipt.status, 'complete', JSON.stringify(receipt.scoring));
+    assert.equal(receipt.model.engine_version, '1.3.0');
+    assert.equal(receipt.model.precision, 'fp16');
+    assert.equal(receipt.raw.words.length > 0, true);
+    const published = await (await fetch(base + '/api/attempts/' + id)).json();
+    assert.equal(published.raw, undefined);
+    assert.equal(published.scoring, undefined);
+    assert.equal(receipt.scope, published.scope);
+    assert.equal(receipt.first_attempt_id, published.first_attempt_id ?? null);
+    shadowReceipts.push({ scope: receipt.scope, status: receipt.scoring.status });
+  }
+  return { shadowReceipts };
+}
+
 if (officialOnly) {
   const officialApp = await server('start');
   try {
@@ -587,7 +611,8 @@ try {
     return { layouts, completeRetryId };
   });
   const official = shortManifest ? await verifyShortSentenceScoring() : {};
-  recordAcceptance({ firstId: first.id, ...retried, ...checked, ...official });
+  const shadowReport = await verifyShadow([first.id, retried.retryId, checked.completeRetryId]);
+  recordAcceptance({ firstId: first.id, ...retried, ...checked, ...official, ...shadowReport });
 } catch (error) {
   console.error('Browser acceptance evidence: ' + evidence);
   throw error;

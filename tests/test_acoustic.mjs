@@ -57,16 +57,16 @@ const scoreLabels = report => report.children.find(child => child.tagName === 'd
   .map(cell => cell.children.map(node => node.textContent));
 const notes = report => report.children.filter(node => node.tagName === 'p').map(node => node.textContent).join(' ');
 
-test('two calibrated short-sentence scores remain readable without a radar chart', async t => {
+test('two eligible abilities and a calibrated overall score do not produce a radar chart', async t => {
   const report = await showReport(t, {
     score_scope: 'short_sentence', score_status: 'validated',
     scores: {
       pronunciation_accuracy: 84, overall: 78, dimensions: { vowels: 64, consonants: 93, fluency: 88 },
-      basis: { pronunciation_accuracy: basis, overall: basis, consonants: { source: 'asr' }, fluency: basis },
+      basis: { pronunciation_accuracy: basis, overall: basis, vowels: basis, consonants: { source: 'asr' }, fluency: basis },
     },
   });
   assert.equal(Boolean(chart(report)), false);
-  assert.deepEqual(scoreLabels(report), [['发音准确度', '84.0 / 100'], ['综合得分', '78.0 / 100']]);
+  assert.deepEqual(scoreLabels(report), [['发音准确度', '84.0 / 100'], ['综合得分', '78.0 / 100'], ['元音', '64.0 / 100']]);
   assert.match(notes(report), /至少 3 项/);
 });
 
@@ -82,7 +82,7 @@ test('the radar uses exactly three eligible axes and explains the excluded dimen
   assert.match(notes(report), /综合得分.*校准范围/);
 });
 
-test('all four calibrated scores are plotted including zero and one hundred', async t => {
+test('the calibrated overall score is displayed separately from the three radar axes', async t => {
   const report = await showReport(t, {
     score_scope: 'short_sentence', score_status: 'validated',
     scores: {
@@ -90,7 +90,7 @@ test('all four calibrated scores are plotted including zero and one hundred', as
       basis: { pronunciation_accuracy: basis, overall: basis, vowels: basis, consonants: basis },
     },
   });
-  assert.deepEqual(chartLabels(chart(report)), ['发音准确度', '综合得分', '元音', '辅音']);
+  assert.deepEqual(chartLabels(chart(report)), ['发音准确度', '元音', '辅音']);
   assert.deepEqual(scoreLabels(report), [
     ['发音准确度', '0.0 / 100'], ['综合得分', '100.0 / 100'], ['元音', '64.0 / 100'], ['辅音', '93.0 / 100'],
   ]);

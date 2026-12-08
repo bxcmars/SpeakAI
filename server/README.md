@@ -23,7 +23,7 @@ Invoke-RestMethod 'http://127.0.0.1:8765/api/health'
 
 1. **文章库。** 点击「导入文章」，选择 UTF-8 TXT、DOCX 或文本型 PDF 后提取并校对，也可以直接粘贴正文。再次编辑会保存为新版本，旧报告继续使用录音当时的原文。卡片右上角的「删除文章」将文章移入「已删除」，点击「恢复文章」即可重新练习。已保存的录音和报告仍可从「学习记录」访问。收藏保存在当前浏览器和端口的站点数据中。
 2. **朗读训练。** 选择美式或英式示范，以及句段、段落、全文或单词。段落和全文会逐句续播，可以直接切换到其中一句。录完先试听，再提交评测。报告按转写对齐提示疑似漏读、替换、重复和增读。点击提示的播放图标核对对应原声，点击「重读所在句」录制关联到首读的重读。麦克风无法读取时，先检查 Edge 地址栏权限和 Windows「系统 → 声音 → 输入」。
-3. **发音分析。** 提交录音后，在报告中点击「分析发音证据」。展开「可回听的音素」可核对模型候选、词典目标和原声位置。要查看短句评分，从首读报告的「重读范围」选择「完整句」，重读并提交后再分析发音。整篇首读和完整句重读分别使用各自的本机校准。当前录音有三个及以上经过验证的有效分数时，页面会绘制能力雷达图。模型目录和校准命令见[音素实验说明](../experiments/pronunciation/README.md#speechocean762-短句评分)。
+3. **发音分析。** 提交录音后，在报告中点击「分析发音证据」。展开「可回听的音素」可核对模型候选、词典目标和原声位置。要查看短句评分，从首读报告的「重读范围」选择「完整句」，重读并提交后再分析发音。整篇首读和完整句重读分别使用各自的本机校准。当前录音至少有三个经验证的有效能力维度时，页面会绘制雷达图。综合得分单独列出。模型目录和校准命令见[音素实验说明](../experiments/pronunciation/README.md#speechocean762-短句评分)。
 4. **学习记录。** 点击「专项训练」查看所选文章版本的优先重读句段，以及识别词速、疑似朗读问题和停顿的变化。重读使用相同的识别设置时，建议会随新录音更新。所选指标至少要有两次同口径测量才绘图。发音分数趋势要求使用同一份校准。仍可从练习列表打开任意首读和关联重读。
 
 在 Edge 播放示范时，正文会按这份示范音的词时间高亮。暂停会定格当前词，拖动进度条会更新对应位置，变速时继续跟随音频。首次播放某个句段时，本机会分析示范音并缓存结果。对齐仍在进行时可先听示范，词时间可用后会开始逐词高亮。词时间无法确认时，保留句段高亮。
@@ -80,6 +80,27 @@ ASR、示范音和停顿分析分别由 `server/speech.py` 组合。ASR 输入�
 $shell = (Get-Process -Id $PID).Path
 python -B tests/verify_model_switch.py $shell
 ```
+
+## Pronunciada 影子评测
+
+在 Windows 的 `SpeakAI` Python 3.12 环境使用固定 Pronunciada 1.3.0、ZIPA FP16 与 CPU 两线程。已有 PR #22 缓存可直接使用。安装命令只为本机影子子进程准备独立包目录，检查 wheel 和权重的 SHA-256。
+
+```powershell
+conda activate SpeakAI
+python -B -m experiments.pronunciation.prepare_pronunciada --verify-only
+```
+
+缓存缺失时，用下面的命令从固定来源下载和安装到 `local/models/pronunciada`。也可将已准备好的缓存拷贝到另一台 Windows 电脑。缓存完整时日常评分可离线运行。 [模型来源与许可证](../experiments/pronunciation/pronunciada-evaluation.md#数据来源和版本)
+
+```powershell
+python -B -m experiments.pronunciation.prepare_pronunciada
+$env:SPEAKAI_PRONUNCIADA_SHADOW = '1'
+.\scripts\start-local.ps1
+```
+
+如果服务使用了另一个 `SPEAKAI_LOCAL_DIR`，可把 `SPEAKAI_PRONUNCIADA_CACHE` 设到已有模型缓存的绝对路径。录音保存后，在该服务数据目录的 `reports/pronunciada/shadow/<录音ID>.json` 检查回执。`queued` 表示已排队，服务重启会重新读取本数据库中仍排队的记录。`complete` 表示已生成模型结果，`scoring` 还会列出单次录音的可用性和原因。`skipped` 或 `failed` 提供跳过或失败原因。通过质量检查的数值仍是影子结果。正式报告与学习记录使用现有评分和回退。
+
+较长文章优先从原文分句与稳定词时间获得音频窗口。过长句可用相邻、明确的词边界拆分。回执保留起止采样点、局部模型时间、覆盖率、跨句停顿与耗时。课程验收使用[六条真人录音](../experiments/pronunciation/pronunciada-acceptance/README.md)，公开样本和长文本对照见[实验记录](../experiments/pronunciation/pronunciada-shadow-results.md)。
 
 ## 保存后重启验收
 
