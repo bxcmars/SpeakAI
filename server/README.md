@@ -107,7 +107,9 @@ $env:SPEAKAI_PRONUNCIADA_REFERENCE = '1'
 .\scripts\start-local.ps1
 ```
 
-完整短句限 5–20 词及 0.8–15 秒。文章使用稳定且连续的词界划分互不重叠的窗口，以有效音素数加权。至少三个有准确度分值的窗口、覆盖至少 70% 的原文词时才显示局部参考。回执保存音频起止采样点、局部时间、覆盖率、跨句停顿与耗时。已有 v1 文章回执保留在本机，需要新录音才会产生新版分窗。学习参考单独展示，正式成绩、雷达和历史采用正式评分口径。[六条真人录音](../experiments/pronunciation/pronunciada-acceptance/README.md) · [产品化审查](../experiments/pronunciation/pronunciada-product-review.md)
+完整短句限 5–20 词及 0.8–15 秒，每个目标词都需有有效音素。文章使用连续词界划分互不重叠的窗口，逐词剔除原生漏词、缺时间或无有效音素的词，再以有效音素数加权汇总词分。至少三个合格窗口、覆盖至少 70% 的原文词时才显示已覆盖部分的学习参考。v3 回执保存起止采样、词索引、跨句停顿和耗时，接口从原始结果复算核对。v1、v2 文章回执保留在本机，需重新提交录音生成新分窗。学习参考不进入正式成绩、综合分、雷达或历史成绩。
+
+首读报告和同一版本的重读报告可分别回听疑似漏读、替换以及词时间有疑问的片段。遇到存在多条等价对齐路径的相邻转写，服务会按需用本机 HuBERT 和词典复核。缺少模型时保留转写，日志中查找 `Independent anchor review unavailable`。旧库读取时按原录音和已保存的转写临时复查，不重写历史报告。[六条真人录音](../experiments/pronunciation/pronunciada-acceptance/README.md) · [本轮复现与限制](../experiments/pronunciation/pronunciada-reading-review.md)
 
 ## 保存后重启验收
 
