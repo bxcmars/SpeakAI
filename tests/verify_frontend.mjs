@@ -278,9 +278,9 @@ async function verifyShortSentenceScoring() {
         + JSON.stringify(analysis.id)), 'selected official short-sentence report');
       await page.waitFor('.acoustic-panel .acoustic-results p');
       const metrics = Object.keys(analysis.result.scores?.basis ?? {});
-      assert.equal(await page.has('.acoustic-panel .radar-chart'), metrics.length >= 3);
+      assert.equal(await page.has('.acoustic-panel .radar-chart'), metrics.filter(axis => axis !== 'overall').length >= 3);
       if (metrics.length) {
-        assert.equal(await page.evaluate('document.querySelectorAll(".acoustic-panel .score-cell").length'), metrics.length);
+        assert.equal(await page.evaluate('document.querySelectorAll(".acoustic-results .score-cell").length'), metrics.length);
       } else {
         assert.equal(await page.has('.acoustic-panel .score-grid'), false);
         assert.match(await page.evaluate('document.querySelector(".acoustic-panel").textContent'), /评分|分数/);
@@ -288,13 +288,60 @@ async function verifyShortSentenceScoring() {
         await page.click('.acoustic-details .finding button');
         await until(() => page.evaluate('document.querySelector(".acoustic-panel .clip-player")?.currentTime > 0'), 'real short phone replay');
       }
-      await page.evaluate('document.querySelector(".acoustic-panel").scrollIntoView(); true');
+      if (label === 'without-calibration' && process.env.SPEAKAI_PRONUNCIADA_REFERENCE === '1') {
+        await page.waitFor('.pronunciada-reference dd');
+        assert.match(await page.evaluate('document.querySelector(".pronunciada-reference").textContent'), /学习参考.*短句发音准确度/);
+        const preview = await (await fetch(base + '/api/attempts/' + analysis.id + '/pronunciada')).json();
+        assert.equal(preview.dimensions.pronunciation_accuracy.tier, 'reference');
+        assert.equal(preview.dimensions.overall.tier, 'unavailable');
+        assert.equal(preview.raw, undefined);
+        assert.equal(await page.has('.acoustic-panel .radar-chart'), false);
+      }
+      await page.evaluate('document.querySelector(".acoustic-details[open]")?.removeAttribute("open"); '
+        + 'document.querySelector(".acoustic-panel").scrollIntoView({block: "center"}); true');
       await page.screenshot('official-short-' + label);
     }
     return { officialFallback: fallback.utterance, fallbackReason: fallback.result.score_reason,
       officialAwaitingCalibration: missingCalibration?.utterance,
       officialScored: scored?.utterance, displayedAxes: Object.keys(scored?.result.scores?.basis ?? {}) };
   });
+}
+
+async function verifyLongArticle() {
+  const file = process.env.SPEAKAI_ACCEPTANCE_LONG_WAV;
+  if (!file) return {};
+  const text = readFileSync(join(root, 'experiments/pronunciation/pronunciada-acceptance/article.txt'), 'utf8');
+  const article = await saveExample('Natural long reading acceptance', text);
+  const upload = new FormData();
+  upload.set('file', new Blob([readFileSync(file)], {type: 'audio/wav'}), 'natural-long-reading.wav');
+  upload.set('article_id', article.article_id);
+  upload.set('version_id', article.version_id);
+  const saved = await fetch(base + '/api/attempts', {method: 'POST', body: upload});
+  assert.equal(saved.status, 201);
+  const attempt = await saved.json();
+  const sizes = [[1540, 940], [390, 844]];
+  await browser('natural-long-article', file, async page => {
+    await page.waitFor('.article-card');
+    await page.evaluate('location.hash = ' + JSON.stringify('#training?attempt=' + attempt.attempt_id));
+    await until(() => page.evaluate('document.querySelector(".report-content select")?.value === '
+      + JSON.stringify(attempt.attempt_id)), 'natural long article report');
+    if (process.env.SPEAKAI_PRONUNCIADA_REFERENCE === '1') {
+      await page.waitFor('.pronunciada-reference dd');
+      assert.match(await page.evaluate('document.querySelector(".pronunciada-reference").textContent'), /已评分片段包含 \d+ \/ \d+ 个原文词/);
+      const preview = await (await fetch(base + '/api/attempts/' + attempt.attempt_id + '/pronunciada')).json();
+      assert.equal(preview.scope, 'article');
+      assert.ok(preview.coverage.covered_words / preview.coverage.target_words >= .70);
+      assert.equal(await page.has('.acoustic-panel .radar-chart'), false);
+    }
+    for (const [width, height] of sizes) {
+      await page.viewport(width, height);
+      assert.equal(await page.evaluate('document.documentElement.scrollWidth > window.innerWidth'), false, width + 'px long report overflow');
+    }
+    await page.viewport(...sizes[0]);
+    await page.evaluate('document.querySelector(".acoustic-panel").scrollIntoView(); true');
+    await page.screenshot('natural-long-article');
+  });
+  return {naturalLongLayouts: sizes.map(size => size.join('×'))};
 }
 
 function recordAcceptance(result) {
@@ -304,7 +351,7 @@ function recordAcceptance(result) {
 }
 
 async function verifyShadow(attemptIds) {
-  if (process.env.SPEAKAI_PRONUNCIADA_SHADOW !== '1') return {};
+  if (process.env.SPEAKAI_PRONUNCIADA_SHADOW !== '1' && process.env.SPEAKAI_PRONUNCIADA_REFERENCE !== '1') return {};
   const shadowReceipts = [];
   for (const id of attemptIds) {
     const filename = join(data, 'reports', 'pronunciada', 'shadow', id + '.json');
@@ -611,8 +658,9 @@ try {
     return { layouts, completeRetryId };
   });
   const official = shortManifest ? await verifyShortSentenceScoring() : {};
+  const naturalLong = await verifyLongArticle();
   const shadowReport = await verifyShadow([first.id, retried.retryId, checked.completeRetryId]);
-  recordAcceptance({ firstId: first.id, ...retried, ...checked, ...official, ...shadowReport });
+  recordAcceptance({ firstId: first.id, ...retried, ...checked, ...official, ...naturalLong, ...shadowReport });
 } catch (error) {
   console.error('Browser acceptance evidence: ' + evidence);
   throw error;

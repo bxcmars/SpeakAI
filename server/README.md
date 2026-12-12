@@ -81,7 +81,7 @@ $shell = (Get-Process -Id $PID).Path
 python -B tests/verify_model_switch.py $shell
 ```
 
-## Pronunciada 影子评测
+## Pronunciada 影子评测与学习参考
 
 在 Windows 的 `SpeakAI` Python 3.12 环境使用固定 Pronunciada 1.3.0、ZIPA FP16 与 CPU 两线程。已有 PR #22 缓存可直接使用。安装命令只为本机影子子进程准备独立包目录，检查 wheel 和权重的 SHA-256。
 
@@ -100,7 +100,14 @@ $env:SPEAKAI_PRONUNCIADA_SHADOW = '1'
 
 如果服务使用了另一个 `SPEAKAI_LOCAL_DIR`，可把 `SPEAKAI_PRONUNCIADA_CACHE` 设到已有模型缓存的绝对路径。录音保存后，在该服务数据目录的 `reports/pronunciada/shadow/<录音ID>.json` 检查回执。`queued` 表示已排队，服务重启会重新读取本数据库中仍排队的记录。`complete` 表示已生成模型结果，`scoring` 还会列出单次录音的可用性和原因。`skipped` 或 `failed` 提供跳过或失败原因。通过质量检查的数值仍是影子结果。正式报告与学习记录使用现有评分和回退。
 
-较长文章优先从原文分句与稳定词时间获得音频窗口。过长句可用相邻、明确的词边界拆分。回执保留起止采样点、局部模型时间、覆盖率、跨句停顿与耗时。课程验收使用[六条真人录音](../experiments/pronunciation/pronunciada-acceptance/README.md)，公开样本和长文本对照见[实验记录](../experiments/pronunciation/pronunciada-shadow-results.md)。
+若要在网页核对学习参考，启动前使用以下设置。它也会启动本机影子任务。启动后在「朗读训练」保存录音或完整句重读，打开对应报告的「发音分析」。正常返回时显示一个范围明确的发音准确度。证据不足时显示原因，可继续使用现有转写、停顿、回听和重练。该选项默认关闭。
+
+```powershell
+$env:SPEAKAI_PRONUNCIADA_REFERENCE = '1'
+.\scripts\start-local.ps1
+```
+
+完整短句限 5–20 词及 0.8–15 秒。文章使用稳定且连续的词界划分互不重叠的窗口，以有效音素数加权。至少三个有准确度分值的窗口、覆盖至少 70% 的原文词时才显示局部参考。回执保存音频起止采样点、局部时间、覆盖率、跨句停顿与耗时。已有 v1 文章回执保留在本机，需要新录音才会产生新版分窗。学习参考单独展示，正式成绩、雷达和历史采用正式评分口径。[六条真人录音](../experiments/pronunciation/pronunciada-acceptance/README.md) · [产品化审查](../experiments/pronunciation/pronunciada-product-review.md)
 
 ## 保存后重启验收
 

@@ -3,7 +3,7 @@
 from hashlib import file_digest
 from importlib.metadata import version
 import json
-from math import log10
+from math import inf, log10
 import os
 from pathlib import Path
 from queue import Empty, SimpleQueue
@@ -21,6 +21,35 @@ RELEASE = "1.3.0"
 SHA256 = "d45770f69fe348cb60ffd3a6ce797d041ffeed83b939c480e0585ed8e3e4474d"
 IDENTITY = {"engine": "pronunciada", "engine_version": RELEASE, "backbone": MODEL, "sha256": SHA256,
             "precision": PRECISION, "device": "cpu", "threads": 2, "strictness": .5}
+
+
+def native_interval(item):
+    if not isinstance(item, dict):
+        return None
+    start, stop = item.get("start"), item.get("end")
+    if all(type(value) in (int, float) for value in (start, stop)) and 0 <= start <= stop < inf:
+        return [start, stop]
+    return None
+
+
+def valid_native_timing(words, duration):
+    """Check that the frame-aligned report fits the recorded duration and word windows."""
+    if not isinstance(words, list) or not words or type(duration) not in (int, float) or not 0 < duration < inf:
+        return None
+    previous = 0
+    for word in words:
+        span = native_interval(word)
+        if span is None or span[0] < previous - .021 or span[1] > duration + .021:
+            return False
+        previous = span[1]
+        phones = word.get("phones", [])
+        if not isinstance(phones, list):
+            return False
+        for candidate in phones:
+            phone = native_interval(candidate)
+            if phone is None or phone[0] < max(0, span[0] - .021) or phone[1] > min(duration, span[1]) + .021:
+                return False
+    return True
 
 
 class ModelUnavailable(RuntimeError):

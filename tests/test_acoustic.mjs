@@ -28,7 +28,7 @@ class Element extends EventTarget {
 
 const basis = { source: 'independent_human_ratings' };
 
-async function showReport(t, result, attempt = {}) {
+async function showReport(t, result, attempt = {}, reference = undefined) {
   const previousDocument = globalThis.document;
   globalThis.document = {
     createElement: tag => new Element(tag),
@@ -40,6 +40,7 @@ async function showReport(t, result, attempt = {}) {
     else globalThis.document = previousDocument;
   });
   t.mock.method(globalThis, 'fetch', async url => {
+    if (url.endsWith('/pronunciada')) return new Response(JSON.stringify(reference ?? { status: 'disabled' }));
     assert.equal(url, '/api/attempts/current/pronunciation');
     return new Response(JSON.stringify({
       status: 'evidence', phones: [], scores: null, score_status: 'unavailable', ...result,
@@ -48,7 +49,7 @@ async function showReport(t, result, attempt = {}) {
   const panel = acousticPanel({ attempt_id: 'current', ...attempt }, () => {});
   t.after(panel.close);
   await setImmediate();
-  return panel.section.children.find(child => child.className === 'acoustic-results');
+  return panel.section.children.find(child => child.className === (reference ? 'pronunciada-reference' : 'acoustic-results'));
 }
 
 const chart = report => report.children.find(child => child.classList.has('radar-chart'));
@@ -56,6 +57,22 @@ const chartLabels = graph => graph.children.filter(node => node.tagName === 'tex
 const scoreLabels = report => report.children.find(child => child.tagName === 'dl')?.children
   .map(cell => cell.children.map(node => node.textContent));
 const notes = report => report.children.filter(node => node.tagName === 'p').map(node => node.textContent).join(' ');
+
+test('reference scores identify their scope and never create a formal radar', async t => {
+  const reference = await showReport(t, {}, {}, {status: 'ready', scope: 'article',
+    coverage: {covered_words: 35, target_words: 50},
+    dimensions: {pronunciation_accuracy: {tier: 'reference', score: 81}, overall: {tier: 'unavailable'}}});
+  assert.match(notes(reference), /学习参考/);
+  assert.match(notes(reference), /35\s*\/\s*50/);
+  assert.deepEqual(scoreLabels(reference), [['已覆盖片段的发音准确度', '81.0 / 100']]);
+  assert.equal(Boolean(chart(reference)), false);
+});
+
+test('a withheld Pronunciada result shows a grounded reason without numerical scores', async t => {
+  const reference = await showReport(t, {}, {}, {status: 'unavailable', scope: 'short_sentence', reason: 'reference_mismatch', dimensions: {}});
+  assert.match(notes(reference), /原文/);
+  assert.equal(scoreLabels(reference), undefined);
+});
 
 test('two eligible abilities and a calibrated overall score do not produce a radar chart', async t => {
   const report = await showReport(t, {

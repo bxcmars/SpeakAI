@@ -1,4 +1,4 @@
-import { analyzePronunciation, getPronunciation } from './api.mjs';
+import { analyzePronunciation, getPronunciadaReference, getPronunciation } from './api.mjs';
 import { button, el, panel } from './ui.mjs';
 
 const minimumRadarAxes = 3;
@@ -123,16 +123,65 @@ function renderMeasurements(container, report) {
   if (measurements.length) container.append(el('p', 'muted', measurements.join(' · ')));
 }
 
+const referenceReasons = {
+  no_receipt: '这次录音还没有参考评测记录。',
+  receipt_mismatch: '已保存的参考评测与当前模型或录音不一致。',
+  reference_mismatch: '录音与原文差异过大。',
+  missing_reference_content: '本次录音缺少较多原文内容。',
+  content_difference_detected: '转写检测到疑似内容差异，可先回听对应原声。',
+  content_alignment_ambiguous: '这次录音和原文的对应位置仍有歧义。',
+  insufficient_reference_alignment: '本次录音可稳定定位的词较少。',
+  no_reliable_speech: '录音中未检测到可靠的语音。',
+  recording_too_short: '录音太短。',
+  native_audio_retry: '录音质量不足，建议回听后再练一次。',
+  low_recording_level: '录音音量过低。',
+  background_noise: '录音背景噪声过大。',
+  insufficient_phone_evidence: '本次录音可核对的音素证据不足。',
+  short_sentence_out_of_scope: '短句参考适用于 5–20 词、15 秒以内的完整句。',
+  outside_feature_range: '本次录音超出了短句参考的验证范围。',
+  insufficient_article_coverage: '可核对的文章片段不足以提供参考分。',
+  article_reanalysis_required: '这次录音暂无当前版本的文章分窗口评测。',
+};
+
+function drawReference(container, result) {
+  container.replaceChildren();
+  if (result.status === 'disabled') return;
+  container.append(el('p', 'muted', 'Pronunciada 学习参考'));
+  const coverage = result.coverage;
+  if (coverage) container.append(el('p', 'muted', `已评分片段包含 ${coverage.covered_words} / ${coverage.target_words} 个原文词`));
+  if (result.status === 'pending' || result.status === 'delayed') {
+    const message = result.status === 'pending' ? '正在本机分析这段录音…' : '参考评测暂未返回，可稍后重新打开报告。';
+    container.append(el('p', 'muted', message));
+    return;
+  }
+  const metric = result.dimensions?.pronunciation_accuracy;
+  if (result.status !== 'ready' || metric?.tier !== 'reference' || !Number.isFinite(metric.score) || metric.score < 0 || metric.score > 100) {
+    const reason = Object.hasOwn(referenceReasons, result.reason) ? referenceReasons[result.reason] : '本次录音暂无可用参考分。';
+    container.append(el('p', 'muted', reason));
+    return;
+  }
+  const list = el('dl', 'reference-score-grid');
+  const cell = el('div', 'score-cell');
+  const article = result.scope === 'article';
+  cell.append(el('dt', '', article ? '已覆盖片段的发音准确度' : '短句发音准确度'),
+    el('dd', '', metric.score.toFixed(1) + ' / 100'));
+  list.append(cell);
+  container.append(list, el('p', 'muted', article ? '分数仅反映本次已覆盖的片段。' : '分数仅供本次短句练习参考。'));
+}
+
 export function acousticPanel(report, playClip) {
   const section = panel('发音分析', 'volume');
   section.classList.add('acoustic-panel');
   const message = el('p', 'muted', '正在读取已保存的分析…');
   message.setAttribute('role', 'status');
   const resultBody = el('div', 'acoustic-results');
+  const reference = el('div', 'pronunciada-reference');
+  reference.setAttribute('aria-live', 'polite');
   const run = button('分析发音证据', 'volume');
   run.disabled = true;
-  section.append(message, run, resultBody);
+  section.append(message, run, reference, resultBody);
   const lifecycle = new AbortController();
+  let referenceTimer;
   let result;
   let shown = 12;
 
@@ -186,6 +235,17 @@ export function acousticPanel(report, playClip) {
   }
 
   run.addEventListener('click', () => load(true));
+  async function loadReference(retries) {
+    try {
+      const preview = await getPronunciadaReference(report.attempt_id, lifecycle.signal);
+      if (lifecycle.signal.aborted) return;
+      drawReference(reference, preview.status === 'pending' && !retries ? {status: 'delayed'} : preview);
+      if (preview.status === 'pending' && retries > 0) referenceTimer = setTimeout(() => loadReference(retries - 1), 2000);
+    } catch {
+      if (!lifecycle.signal.aborted && referenceTimer) drawReference(reference, {status: 'unavailable'});
+    }
+  }
   load(false);
-  return { section, close: () => lifecycle.abort() };
+  loadReference(15);
+  return { section, close: () => { lifecycle.abort(); clearTimeout(referenceTimer); } };
 }

@@ -18,6 +18,7 @@ import unicodedata
 
 from server.asr import RATE, TOKEN, normalize_token, read_pcm_samples
 from server.pronunciation import _edit_paths
+from server.pronunciada_provider import native_interval as _time_slice, valid_native_timing as _valid_timing
 
 from .calibrate_app_scores import _pilot_rows
 from .convert_speechocean762 import _INSERTION, _VOWELS, _base_phone, _target_score
@@ -107,13 +108,6 @@ def _majority_phone_error(ratings):
     return zeros * 2 > len(ratings)
 
 
-def _time_slice(item):
-    start, stop = item.get("start"), item.get("end")
-    if all(isinstance(value, Real) and isfinite(value) for value in (start, stop)) and 0 <= start <= stop:
-        return [float(start), float(stop)]
-    return None
-
-
 def _granular(raw, model_words, return_predictions):
     reference_words = raw.get("words") or []
     word_matches = unique_matches([_word_key(word.get("text")) for word in reference_words],
@@ -184,22 +178,6 @@ def _quality_group(settings):
     if not isinstance(snr, Real) or not isfinite(snr):
         return "unknown"
     return "snr_below_15db" if snr < 15 else "snr_15_to_25db" if snr < 25 else "snr_at_least_25db"
-
-
-def _valid_timing(words, duration):
-    if not words or not isinstance(duration, Real) or not isfinite(duration):
-        return None
-    previous = 0
-    for word in words:
-        span = _time_slice(word)
-        if span is None or span[0] < previous - .021 or span[1] > duration + .021:
-            return False
-        previous = span[1]
-        for candidate in word.get("phones") or []:
-            phone = _time_slice(candidate)
-            if phone is None or phone[0] < max(0, span[0] - .021) or phone[1] > min(duration, span[1]) + .021:
-                return False
-    return True
 
 
 def _offline_hook(event, args):

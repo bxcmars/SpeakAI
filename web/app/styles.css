@@ -120,7 +120,7 @@ select { text-overflow: ellipsis; }
 .card-actions .button svg { width: 16px; height: 16px; }
 
 .training-grid { display: grid; grid-template-columns: minmax(0, 1.62fr) minmax(300px, 1fr); gap: 16px; }
-.training-left, .feedback { display: grid; gap: 16px; align-content: start; min-width: 0; }
+.training-left, .feedback { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; min-width: 0; }
 .reader { overflow: hidden; }
 .reader-heading { padding: 22px 24px; display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; border-bottom: 1px solid var(--line); }
 .reader h1 { font-size: clamp(23px, 2.3vw, 30px); margin-bottom: 5px; }
@@ -166,10 +166,11 @@ select { text-overflow: ellipsis; }
 .recorder-message:empty { display: none; }
 .draft-controls { padding-top: 10px; display: grid; justify-items: center; gap: 10px; font-size: 13px; }
 .draft-controls audio { max-width: 420px; }
-.feedback .panel { padding: 19px; }
+.feedback .panel { min-width: 0; padding: 19px; }
 .feedback .panel > .panel-title { margin-bottom: 14px; }
 .feedback .empty { background: #faf9ff; border-radius: 12px; }
-.report-content { display: grid; gap: 12px; }
+.report-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.report-content > select { min-width: 0; max-width: 100%; }
 .report-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 11px 4px; background: #f7f5ff; border-radius: 11px; }
 .report-metrics > div { min-width: 0; display: grid; text-align: center; gap: 2px; }
 .report-metrics strong { font-size: clamp(15px, 1.6vw, 22px); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; color: #33277d; }
@@ -193,6 +194,9 @@ select { text-overflow: ellipsis; }
 .acoustic-details .finding { margin-top: 7px; }
 .acoustic-details > .button { margin-top: 8px; }
 .acoustic-results:empty { display: none; }
+.pronunciada-reference { display: grid; gap: 7px; }
+.pronunciada-reference:empty { display: none; }
+.reference-score-grid { margin: 0; }
 .score-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); gap: 7px; margin: 0; }
 .score-cell { padding: 8px 10px; border-radius: 9px; background: #f6f4ff; }
 .score-cell dt { color: var(--muted); font-size: 13px; }
