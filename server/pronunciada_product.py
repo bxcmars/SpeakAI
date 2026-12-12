@@ -1,13 +1,13 @@
 """Translate sealed shadow receipts to the local Pronunciada learning preview."""
 
-from .asr import TOKEN
+from .asr import TOKEN, normalize_token
 from .pronunciada_provider import IDENTITY, valid_native_timing
-from .pronunciada_shadow import POLICY
+from .pronunciada_shadow import POLICY, _phone_evidence, verify_receipt
 from .text import article_segments
 
 
 _AXES = ("pronunciation_accuracy", "overall", "fluency", "completeness", "prosody", "vowels", "consonants")
-_RECEIPT_POLICIES = ("pronunciada_shadow_evidence_v1", POLICY)
+_RECEIPT_POLICIES = ("pronunciada_shadow_evidence_v1", "pronunciada_shadow_evidence_v2", POLICY)
 _SHORT_ACCURACY_AFFINE = (5.1948375574984595, .9205289774300605)
 _SHORT_ACCURACY_SUPPORT = (30.222865778704012, 96.0611085253344)
 _ARTICLE_MIN_COVERAGE = .70
@@ -34,14 +34,27 @@ def _short(attempt, text, receipt):
     if not _valid_short(attempt, text):
         return {}, "short_sentence_out_of_scope"
     scoring = _object(receipt.get("scoring"))
-    if scoring.get("status") != "eligible":
+    if scoring.get("status") != "eligible" or scoring.get("issues") or attempt.get("findings"):
         issues = scoring.get("issues") if isinstance(scoring.get("issues"), list) else ()
         return {}, next((reason for reason in _CONTENT_REASONS if reason in issues), "insufficient_recording_evidence")
-    if not valid_native_timing(_object(receipt.get("raw")).get("words"), attempt["duration_seconds"]):
+    raw = _object(receipt.get("raw"))
+    words = raw.get("words")
+    if not valid_native_timing(words, attempt["duration_seconds"]):
         return {}, "insufficient_recording_evidence"
+    expected = TOKEN.findall(text, attempt["start_offset"], attempt["end_offset"])
+    if (len(words) != len(expected) or any(not isinstance(word.get("text"), str)
+            or normalize_token(word["text"]) != normalize_token(token) for word, token in zip(words, expected))):
+        return {}, "insufficient_recording_evidence"
+    try:
+        count, _, _, supported = _phone_evidence(raw, attempt["duration_seconds"])
+    except (TypeError, AttributeError, OverflowError):
+        return {}, "insufficient_recording_evidence"
+    if len(supported) != len(expected) or sum(item["phones"] for item in supported) < max(8, .60 * count):
+        return {}, "insufficient_phone_evidence"
     score = _object(scoring.get("scores")).get("pronunciation_accuracy")
     low, high = _SHORT_ACCURACY_SUPPORT
-    if not _score(score):
+    native = _object(raw.get("scores")).get("accuracy")
+    if not _score(score) or not _score(native) or native * 100 != score:
         return {}, "insufficient_recording_evidence"
     if not low <= score <= high:
         return {}, "outside_feature_range"
@@ -78,20 +91,26 @@ def public_assessment(attempt: dict, text: str, receipt: dict | None) -> dict:
               "dimensions": {axis: {"tier": "unavailable"} for axis in _AXES}}
     if receipt is None:
         return result | {"reason": "no_receipt"}
-    if (not isinstance(receipt, dict) or receipt.get("model") != IDENTITY or receipt.get("mode") != "shadow"
+    if (attempt.get("scope") not in ("sentence", "article") or not isinstance(receipt, dict)
+            or receipt.get("model") != IDENTITY or receipt.get("mode") != "shadow"
             or receipt.get("policy") not in _RECEIPT_POLICIES
-            or any(attempt.get(key) != receipt.get(key) for key in ("attempt_id", "article_id", "version_id", "scope"))):
+            or any(not attempt.get(key) or attempt[key] != receipt.get(key)
+                   for key in ("attempt_id", "article_id", "version_id", "scope"))
+            or attempt.get("first_attempt_id") != receipt.get("first_attempt_id")
+            or attempt.get("created_at") != receipt.get("created_at")):
         return result | {"reason": "receipt_mismatch"}
     if receipt.get("status") == "queued":
         return result | {"status": "pending"}
     if receipt.get("status") != "complete" and not (not is_short and receipt.get("status") == "skipped"
                                                     and _object(receipt.get("article")).get("covered_words") == 0):
         return result | {"reason": "analysis_unavailable"}
+    if receipt.get("policy") == POLICY and not verify_receipt(receipt, text, attempt):
+        return result | {"reason": "receipt_mismatch"}
     scores, reason = _short(attempt, text, receipt) if is_short else _article(result, receipt, text)
     if reason:
         return result | {"reason": reason}
     result["status"] = "ready"
-    result["method"] = "short_accuracy_affine_v1" if is_short else "covered_article_windows_native_v1"
+    result["method"] = "short_accuracy_affine_v1" if is_short else "covered_article_words_native_v2"
     for key, score in scores.items():
         result["dimensions"][key] = {"tier": "reference", "score": score}
     return result

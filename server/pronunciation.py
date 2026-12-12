@@ -12,7 +12,7 @@ import wave
 
 import numpy as np
 
-from .asr import AsrUnavailable, MAX_SECONDS, RATE, TOKEN, model_asset_hash, model_asset_stamp, normalize_token
+from .asr import AsrUnavailable, MAX_SECONDS, RATE, TOKEN, model_asset_hash, model_asset_stamp, normalize_token, read_pcm_samples
 from .pronunciation_calibration import ARTICLE_SCORE_SCOPE, SHORT_SENTENCE_SCOPE, evaluate_calibration, pipeline_signature
 from .short_pronunciation import align_phone_runs
 from .text import article_segments
@@ -282,6 +282,27 @@ class PronunciationAnalyzer:
             self._stamp, self._model = stamp, model
         return self._model
 
+    def review_anchors(self, wav, candidates):
+        """Look for contradictory timing after ambiguous edits, without forcing the transcript."""
+        samples = read_pcm_samples(wav)
+        with self._lock:
+            model = self._backend()
+            reviews = {}
+            chunk_end = 0
+            for index, word, left, right in candidates:
+                variants = model.dictionary.get(word.text, ())
+                if not variants or right - left > _CHUNK_SAMPLES / RATE or right * RATE > len(samples):
+                    continue
+                if round(right * RATE) > chunk_end:
+                    origin = max(0, round(left * RATE) - _CONTEXT_SAMPLES, round(right * RATE) - _CHUNK_SAMPLES)
+                    chunk_end = min(len(samples), origin + _CHUNK_SAMPLES)
+                    probs = model.emissions(samples[origin:chunk_end])
+                    starts = origin + (model.field - model.stride) // 2 + np.arange(len(probs)) * model.stride
+                    observed, _ = _decode(probs, model.labels, starts, model.stride, samples, remove_dc=True)
+                if evidence := _unsupported_anchor(word, variants, left, right, observed):
+                    reviews[index] = evidence | {"model_signature": model.identity["signature"]}
+            return reviews
+
     def analyze(self, wav: Path, report: dict, reference_text: str) -> dict:
         scope, scope_reason = _scope_for(report, reference_text)
         scope_data = {"score_scope": scope}
@@ -398,6 +419,23 @@ class PronunciationAnalyzer:
         result.update(score_reason=status, score_axis_reasons=reasons)
         if scores is not None:
             result.update(scores=scores, score_status="validated")
+
+
+def _unsupported_anchor(word, variants, left, right, observed):
+    expected = {phone for variant in variants for phone in variant}
+    vowels = expected & _VOWELS
+    runs = [(item.phone, (item.first + item.last) / (2 * RATE)) for item in observed]
+    if (not vowels or not any(left <= t < word.start for _, t in runs)
+            or not any(word.end <= t < right for _, t in runs)):
+        return None
+    # Nearby vowels can fall outside Whisper's word boundaries. A matching
+    # vowel there, or any target phone inside the word, vetoes a review.
+    padding = _CONTEXT_SAMPLES / RATE
+    if any((word.start <= t < word.end and phone in expected)
+           or (word.start - padding <= t < word.end + padding and phone in vowels) for phone, t in runs):
+        return None
+    return {"start_seconds": word.start, "end_seconds": word.end,
+            "observed_phones": [phone for phone, t in runs if word.start <= t < word.end]}
 
 
 def _article_evidence(model, samples, covered):

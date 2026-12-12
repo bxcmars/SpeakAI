@@ -16,7 +16,7 @@ from .pronunciada_provider import IDENTITY, ModelUnavailable, PronunciadaProvide
 from .text import article_segments
 
 
-POLICY = "pronunciada_shadow_evidence_v2"
+POLICY = "pronunciada_shadow_evidence_v3"
 _FIELDS = {"pronunciation_accuracy": "accuracy", "overall": "total", "fluency": "fluency", "prosody": "prosodic"}
 _DIRECT_SECONDS = 45
 _DIRECT_WORDS = 120
@@ -93,7 +93,7 @@ def _clip(body, target, intervals, first, last, duration):
     after = intervals[last + 1] if last + 1 < len(intervals) else (duration, duration)
     if before is None or after is None or before[1] > anchor or after[0] < finish:
         return None
-    padding = min(.15, max(0, (_SEGMENT_SECONDS - (finish - anchor)) / 2))
+    padding = min(.30, max(0, (_SEGMENT_SECONDS - (finish - anchor)) / 2))
     begin = max(anchor - padding, (before[1] + anchor) / 2)
     stop = min(finish + padding, (after[0] + finish) / 2)
     if stop - begin < .8:
@@ -118,11 +118,13 @@ def _bounded_run(body, tokens, first, end, sentence, anchors, intervals, duratio
                 stop = min(stop, end - _MIN_FRAGMENT_WORDS)
             # Prefer nearby clause punctuation when the run needs an internal cut.
             earliest = max(first + _MIN_FRAGMENT_WORDS, stop - 5)
-            breaks = (body[tokens[index - 1].end():tokens[index].start()] for index in range(stop, earliest - 1, -1))
-            for distance, gap in enumerate(breaks):
-                if any(mark in gap for mark in ",;:–—"):
-                    stop -= distance
-                    break
+
+            def boundary_rank(index):
+                gap = body[tokens[index - 1].end():tokens[index].start()]
+                right = anchors[tokens[index].span()]
+                return any(mark in gap for mark in ",;:–—"), intervals[right][0] - intervals[right - 1][1]
+
+            stop = max(range(stop, earliest - 1, -1), key=boundary_rank, default=stop)
         target = _target(tokens, first, stop, sentence)
         if target["strategy"] != "sentence" and stop - first < _MIN_FRAGMENT_WORDS:
             yield target | {"issue": "stable_fragment_too_short"}
@@ -130,6 +132,40 @@ def _bounded_run(body, tokens, first, end, sentence, anchors, intervals, duratio
             probe = _clip(body, target, intervals, first_spoken, anchors[tokens[stop - 1].span()], duration)
             yield target | ({"probe": probe} if probe else {"issue": "no_safe_audio_window"})
         first = stop
+
+
+def _join_pair(left, right, body, anchors, intervals, duration):
+    """Join a short edge or an unbroken sentence boundary, never an edit or overlap."""
+    if not all("probe" in item or item["issue"] == "stable_fragment_too_short" for item in (left, right)):
+        return None
+    if "probe" not in left and "probe" not in right:
+        return None
+    start, end = left["start_offset"], right["end_offset"]
+    indices = [anchors.get(token.span()) for token in TOKEN.finditer(body, start, end)]
+    if (len(indices) != left["target_words"] + right["target_words"] or len(indices) > _SEGMENT_WORDS
+            or None in indices or intervals[indices[-1]][1] - intervals[indices[0]][0] > _SEGMENT_SECONDS):
+        return None
+    for position, (a, b) in enumerate(zip(indices, indices[1:]), 1):
+        if b != a + 1 or intervals[a][1] > intervals[b][0]:
+            return None
+        if (position == left["target_words"] and "probe" in left and "probe" in right
+                and intervals[a][1] != intervals[b][0]):
+            return None
+    merged = {"start_offset": start, "end_offset": end, "target_words": len(indices),
+              "strategy": "joined_window", "issue": None}
+    probe = _clip(body, merged, intervals, indices[0], indices[-1], duration)
+    return merged | {"probe": probe} if probe else None
+
+
+def _join_edges(windows, body, anchors, intervals, duration):
+    joined = []
+    for target in windows:
+        merged = _join_pair(joined[-1], target, body, anchors, intervals, duration) if joined else None
+        if merged:
+            joined[-1] = merged
+        else:
+            joined.append(target)
+    return joined
 
 
 def _article_windows(report, body, *, allow_fragments):
@@ -157,14 +193,16 @@ def _article_windows(report, body, *, allow_fragments):
             if not stable:
                 windows.append(_target(tokens, first, end, sentence, "unstable_reference_alignment"))
                 continue
-            for target in _bounded_run(body, tokens, first, end, sentence, anchors, intervals, duration):
-                probe = target.get("probe")
-                if probe and probe["start_sample"] < last_sample:
-                    target.pop("probe")
-                    target["issue"] = "overlapping_audio_window"
-                elif probe:
-                    last_sample = probe["end_sample"]
-                windows.append(target)
+            windows.extend(_bounded_run(body, tokens, first, end, sentence, anchors, intervals, duration))
+    if allow_fragments:
+        windows = _join_edges(windows, body, anchors, intervals, duration)
+    for target in windows:
+        probe = target.get("probe")
+        if probe and probe["start_sample"] < last_sample:
+            target.pop("probe")
+            target["issue"] = "overlapping_audio_window"
+        elif probe:
+            last_sample = probe["end_sample"]
     available = [target for target in windows if "probe" in target]
     if len(available) > _MAX_SEGMENT_PROBES:
         # Sample across the article when the CPU call budget cannot cover the full plan.
@@ -262,8 +300,9 @@ def _grade(value):
 def _phone_evidence(native, duration):
     expected = timed_words = 0
     grades = {"vowels": [], "consonants": []}
+    supported = []
     last_end = 0.0
-    for word in native.get("words") or []:
+    for index, word in enumerate(native.get("words") or []):
         phones = word.get("phones") or []
         expected += len(phones)
         span = _interval(word, duration)
@@ -272,6 +311,7 @@ def _phone_evidence(native, duration):
         timed_words += 1
         last_end = span[1]
         previous_end = span[0]
+        valid = 0
         for phone in phones:
             bounds = _interval(phone, duration)
             features = phone.get("features") or phone
@@ -283,7 +323,11 @@ def _phone_evidence(native, duration):
             ipa = phone.get("ipa") or ""
             if grade is not None and ipa:
                 grades["vowels" if any(letter in _VOWELS for letter in ipa) else "consonants"].append(grade)
-    return expected, timed_words, grades
+                valid += 1
+        score = _grade(word.get("score"))
+        if score is not None and valid:
+            supported.append({"index": index, "phones": valid, "score": score})
+    return expected, timed_words, grades, supported
 
 
 def assess(probe: dict, report: dict, native: dict, audio: dict) -> dict:
@@ -291,15 +335,15 @@ def assess(probe: dict, report: dict, native: dict, audio: dict) -> dict:
     quality = native.get("audio") or {}
     duration = evidence["duration_seconds"]
     level, snr = audio.get("rms_dbfs"), quality.get("snr_db")
-    if _number(level) and level < -45:
+    if not _number(level) or level < -45:
         issues.append("low_recording_level")
     if quality.get("retry_recommended"):
         issues.append("native_audio_retry")
     if "too_noisy" in (quality.get("issues") or []) or (_number(snr) and snr < 8):
         issues.append("background_noise")
-    expected, timed, grades = _phone_evidence(native, duration)
+    expected, timed, grades, supported = _phone_evidence(native, duration)
     used = sum(map(len, grades.values()))
-    evidence.update(native_words_with_time=timed, expected_phones=expected, valid_phones=used,
+    evidence.update(native_words_with_time=timed, expected_phones=expected, valid_phones=used, supported_words=supported,
                     phone_categories={key: len(values) for key, values in grades.items()},
                     rms_dbfs=level, native_audio_issues=quality.get("issues") or [])
     if timed < .75 * evidence["target_words"] or used < max(8, .60 * expected):
@@ -330,26 +374,31 @@ def _article_summary(body, report, rows, targets):
         result = row["scoring"] if row else {}
         evidence = result.get("evidence", {})
         score = result.get("scores", {}).get("pronunciation_accuracy")
-        scored = result.get("status") == "eligible" and score is not None and evidence.get("valid_phones", 0) > 0
+        supported = evidence.get("supported_words", [])
+        phones = sum(item["phones"] for item in supported)
+        native_words = row.get("raw", {}).get("words", []) if row else []
+        aligned = [normalize_token(word.get("text", "")) for word in native_words] == _tokens(body[start:end])
+        scored = (result.get("status") == "eligible" and score is not None and aligned
+                  and len(supported) >= .75 * target["target_words"]
+                  and phones >= max(8, .60 * evidence.get("expected_phones", 0)))
         window = {key: target[key] for key in ("start_offset", "end_offset", "strategy", "target_words")}
         window.update(status="scored" if scored else "withheld" if row else "unavailable",
-                      covered_words=target["target_words"] if scored else 0,
-                      valid_phones=evidence.get("valid_phones", 0),
-                      issues=(result.get("issues", []) or ([] if scored else ["native_score_unavailable"]))
+                      covered_words=len(supported) if scored else 0, valid_phones=phones if scored else 0,
+                      covered_indices=[item["index"] for item in supported] if scored else [],
+                      issues=(result.get("issues", []) or ([] if scored else ["insufficient_word_evidence"]))
                       if row else [target["issue"] or "no_safe_audio_window"])
         if row:
             window.update(start_sample=row["probe"]["start_sample"], end_sample=row["probe"]["end_sample"])
         if scored:
-            accuracy.append((score, window))
+            # Native sentence grades can include omitted words. Only aggregate
+            # individual word scores backed by time-bounded phone evidence.
+            accuracy.extend(supported)
         windows.append(window)
     accepted = [window for window in windows if window["status"] == "scored"]
     word_count = sum(window["covered_words"] for window in accepted)
-    weighted = {}
-    for label, unit in (("phone", "valid_phones"), ("word", "target_words")):
-        count = sum(item[unit] for _, item in accuracy)
-        weighted[f"{label}_weighted_sentence_accuracy"] = sum(score * item[unit] for score, item in accuracy) / count if count else None
+    phone_count = sum(item["phones"] for item in accuracy)
+    phone_accuracy = sum(item["score"] * item["phones"] for item in accuracy) / phone_count if phone_count else None
     target_words = len(_tokens(body))
-    phone_accuracy = weighted["phone_weighted_sentence_accuracy"]
     # The accuracy aggregate describes the covered acoustic spans. Fluency, prosody,
     # completeness and overall scoring require evidence at article scale.
     candidates = {"pronunciation_accuracy": phone_accuracy} if phone_accuracy is not None else {}
@@ -360,15 +409,13 @@ def _article_summary(body, report, rows, targets):
             "target_windows": len(windows), "scored_windows": len(accepted), "windows": windows,
             "coverage_ratio": word_count / target_words if target_words else 0,
             "reference_candidates": candidates,
-            "between_sentence_pauses_seconds": pause_times, **weighted}
+            "between_sentence_pauses_seconds": pause_times, "phone_weighted_word_accuracy": phone_accuracy}
 
 
-def evaluate(provider, path, body, report):
-    probes, targets = _plan(report, body)
+def _results(probes, targets, response, body, report):
     if not probes:
         return {"status": "skipped", "scoring": {"status": "withheld", "issues": ["no_safe_audio_window"], "scores": {}},
                 "article": _article_summary(body, report, [], targets) if report["scope"] == "article" else None}
-    response = provider.score(path, probes)
     rows = []
     for probe, item in zip(probes, response["probes"], strict=True):
         scoring = (assess(probe, report, item["raw"], item["audio"]) if "raw" in item
@@ -379,6 +426,24 @@ def evaluate(provider, path, body, report):
     return {"status": "complete" if any("raw" in row for row in rows) else "failed", "scoring": scoring, "probes": rows,
             "raw": whole.get("raw") if whole else None, "model_load_seconds": response["model_load_seconds"],
             "article": _article_summary(body, report, rows, targets) if report["scope"] == "article" else None}
+
+
+def evaluate(provider, path, body, report):
+    probes, targets = _plan(report, body)
+    return _results(probes, targets, provider.score(path, probes) if probes else {}, body, report)
+
+
+def verify_receipt(receipt, body, report):
+    """Rebuild evidence from local native rows, without starting a model or trusting totals."""
+    try:
+        probes, targets = _plan(report, body)
+        rows = receipt.get("probes", [])
+        if probes != [row["probe"] for row in rows]:
+            return False
+        result = _results(probes, targets, {"probes": rows, "model_load_seconds": None}, body, report)
+        return all(result.get(key) == receipt.get(key) for key in ("status", "scoring", "article", "raw"))
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+        return False
 
 
 class ShadowQueue:

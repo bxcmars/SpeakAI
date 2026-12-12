@@ -66,16 +66,17 @@ function abilityChart(metrics) {
   return graph;
 }
 
-function renderScores(container, result) {
+function renderScores(container, result, scope) {
   const { scores, score_axis_reasons: axisReasons } = result;
   const axes = [
     ['pronunciation_accuracy', scores?.pronunciation_accuracy], ['overall', scores?.overall],
     ['vowels', scores?.dimensions?.vowels], ['consonants', scores?.dimensions?.consonants],
   ];
-  const metrics = result.score_status === 'validated' ? axes.filter(([key, value]) =>
+  const metrics = result.score_status === 'validated' && scope && result.score_scope === scope
+    && scores?.scope === result.score_scope && scores.calibration_id ? axes.filter(([key, value]) =>
     Number.isFinite(value) && value >= 0 && value <= 100
     && scores.basis?.[key]?.source === 'independent_human_ratings'
-    && !Object.hasOwn(axisMessages, axisReasons?.[key])) : [];
+    && !axisReasons?.[key]) : [];
   const abilities = metrics.filter(([key]) => key !== 'overall');
   if (!metrics.length) {
     const message = Object.hasOwn(scoreMessages, result.score_reason) ? scoreMessages[result.score_reason]
@@ -87,8 +88,7 @@ function renderScores(container, result) {
       if (reasons.length) container.append(el('p', 'muted', reasons.join('，') + '。'));
     }
   } else {
-    if (result.score_scope === 'short_sentence') container.append(el('p', 'muted', '本次分数采用短句朗读校准。'));
-    if (result.score_scope === 'article') container.append(el('p', 'muted', '本次分数采用整篇朗读校准。'));
+    container.append(el('p', 'muted', result.score_scope === 'article' ? '正式分 · 整篇朗读校准' : '正式分 · 短句朗读校准'));
     if (abilities.length >= minimumRadarAxes) container.append(abilityChart(abilities));
     const list = el('dl', 'score-grid');
     for (const [key, value] of metrics) {
@@ -143,11 +143,12 @@ const referenceReasons = {
   article_reanalysis_required: '这次录音暂无当前版本的文章分窗口评测。',
 };
 
-function drawReference(container, result) {
+function drawReference(container, result, scope) {
   container.replaceChildren();
   if (result.status === 'disabled') return;
   container.append(el('p', 'muted', 'Pronunciada 学习参考'));
-  const coverage = result.coverage;
+  const article = result.scope === 'article';
+  const coverage = article && scope === 'article' && result.coverage;
   if (coverage) container.append(el('p', 'muted', `已评分片段包含 ${coverage.covered_words} / ${coverage.target_words} 个原文词`));
   if (result.status === 'pending' || result.status === 'delayed') {
     const message = result.status === 'pending' ? '正在本机分析这段录音…' : '参考评测暂未返回，可稍后重新打开报告。';
@@ -155,21 +156,26 @@ function drawReference(container, result) {
     return;
   }
   const metric = result.dimensions?.pronunciation_accuracy;
-  if (result.status !== 'ready' || metric?.tier !== 'reference' || !Number.isFinite(metric.score) || metric.score < 0 || metric.score > 100) {
+  const scoped = article ? result.method === 'covered_article_words_native_v2'
+    && Number.isInteger(coverage?.target_words) && Number.isInteger(coverage?.covered_words)
+    && coverage.target_words > 0 && coverage.covered_words / coverage.target_words >= .70 && coverage.covered_words <= coverage.target_words
+    : scope === 'short_sentence' && result.scope === scope && result.method === 'short_accuracy_affine_v1';
+  if (!scoped || result.status !== 'ready' || metric?.tier !== 'reference' || !Number.isFinite(metric.score) || metric.score < 0 || metric.score > 100) {
     const reason = Object.hasOwn(referenceReasons, result.reason) ? referenceReasons[result.reason] : '本次录音暂无可用参考分。';
     container.append(el('p', 'muted', reason));
     return;
   }
   const list = el('dl', 'reference-score-grid');
   const cell = el('div', 'score-cell');
-  const article = result.scope === 'article';
   cell.append(el('dt', '', article ? '已覆盖片段的发音准确度' : '短句发音准确度'),
     el('dd', '', metric.score.toFixed(1) + ' / 100'));
   list.append(cell);
-  container.append(list, el('p', 'muted', article ? '分数仅反映本次已覆盖的片段。' : '分数仅供本次短句练习参考。'));
+  container.append(list, el('p', 'muted', (article ? '仅反映已覆盖的词。' : '仅供本次短句练习参考。')
+    + '参考分不计入正式成绩、综合分或雷达图。'));
 }
 
 export function acousticPanel(report, playClip) {
+  const scope = report.scope === 'sentence' ? 'short_sentence' : report.scope === 'article' ? 'article' : null;
   const section = panel('发音分析', 'volume');
   section.classList.add('acoustic-panel');
   const message = el('p', 'muted', '正在读取已保存的分析…');
@@ -192,7 +198,7 @@ export function acousticPanel(report, playClip) {
       return;
     }
     message.textContent = result.message || (result.phones?.length ? '展开音素并回听原声。' : '本次录音未取得可靠声学证据。');
-    if (renderScores(resultBody, result) < minimumRadarAxes) renderMeasurements(resultBody, report);
+    if (renderScores(resultBody, result, scope) < minimumRadarAxes) renderMeasurements(resultBody, report);
     const coverage = result.coverage;
     if (coverage?.target_words) {
       resultBody.append(el('p', 'muted', '有音素证据 ' + coverage.words_with_evidence + ' / ' + coverage.target_words + ' 词'));
@@ -239,7 +245,7 @@ export function acousticPanel(report, playClip) {
     try {
       const preview = await getPronunciadaReference(report.attempt_id, lifecycle.signal);
       if (lifecycle.signal.aborted) return;
-      drawReference(reference, preview.status === 'pending' && !retries ? {status: 'delayed'} : preview);
+      drawReference(reference, preview.status === 'pending' && !retries ? {status: 'delayed'} : preview, scope);
       if (preview.status === 'pending' && retries > 0) referenceTimer = setTimeout(() => loadReference(retries - 1), 2000);
     } catch {
       if (!lifecycle.signal.aborted && referenceTimer) drawReference(reference, {status: 'unavailable'});

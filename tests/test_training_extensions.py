@@ -46,13 +46,23 @@ class PracticeInsightTests(unittest.TestCase):
         self.assertEqual(result["points"][0]["omission_count"], 0)
         self.assertEqual(result["points"][1]["issue_count"], 0)
 
+        basis = {"source": "independent_human_ratings"}
+        scores = {"scope": "article", "calibration_id": "current", "pronunciation_accuracy": 81,
+                  "dimensions": {"vowels": 85, "consonants": 92}, "overall": 90,
+                  "basis": {"pronunciation_accuracy": basis, "vowels": basis, "overall": {"source": "reference"}}}
+        formal = {"score_scope": "article", "score_status": "validated", "scores": scores}
         scored = progress_series([report, old], {
-            "new": {"scores": {"calibration_id": "current", "pronunciation_accuracy": 81, "dimensions": {"vowels": 85}}},
-            "old": {"scores": {"calibration_id": "previous", "pronunciation_accuracy": 74}},
+            "new": formal, "old": formal | {"scores": scores | {"calibration_id": "previous"}},
         })["points"]
         self.assertIsNone(scored[0]["pronunciation_accuracy"])
         self.assertEqual(scored[1]["pronunciation_accuracy"], 81)
         self.assertEqual(scored[1]["vowels"], 85)
+        self.assertIsNone(scored[1]["overall"])
+        self.assertIsNone(scored[1]["consonants"])
+        for changed in ({"score_status": "reference"}, {"score_scope": "short_sentence"},
+                        {"score_axis_reasons": {"pronunciation_accuracy": "invalid"}}):
+            preview = progress_series([report], {"new": formal | changed})["points"][0]
+            self.assertIsNone(preview["pronunciation_accuracy"])
 
         changed_model = dict(report, attempt_id="newer-model", asr=dict(MODEL, threads=MODEL["threads"] + 1))
         split = progress_series([changed_model, report, old], {})

@@ -315,42 +315,109 @@ def _context(index: int, reference: list[ReferenceWord], matched: dict[int, Word
             "text": " ".join(word.text for word in anchors)}
 
 
-def _compare_omissions(first: dict, reference: list[ReferenceWord], matched: dict[int, Word],
-                       omitted: list[int], duration: float) -> list[dict]:
-    old_findings = {(item["word_id"], item["start_offset"]): item for item in first["findings"]
-                    if item["kind"] == "suspected_omission"}
-    omitted_indices = set(omitted)
-    comparison = []
-    for index, word in enumerate(reference):
-        old = old_findings.get((word.word_id, word.start))
-        if old is None:
+def _review_candidates(reference, spoken, alignment, duration):
+    stable = alignment.stable_matches
+    for index, position in sorted(stable.items()):
+        if (index == 0 or position < 2 or stable.get(index + 1) != position + 1
+                or reference[index - 1].sentence_id != reference[index + 1].sentence_id
+                or len(alignment.spoken_placements[position - 1]) < 2):
             continue
-        recognized = matched.get(index)
+        # Include both sides of the ambiguous edit, not just the token
+        # immediately before the alleged match (it may itself be inserted).
+        left = position - 1
+        while left and len(alignment.spoken_placements[left - 1]) > 1:
+            left -= 1
+        words = spoken[left:position + 2]
+        if (all(word.has_interval(duration) for word in words)
+                and all(a.end <= b.start for a, b in pairwise(words))):
+            yield index, spoken[position], words[0].start, words[-1].end
+
+
+def review_alignment(report, reference, spoken, alignment, wav, reviewer):
+    if not reviewer or report["asr"].get("engine") != "faster-whisper":
+        return
+    duration = report["duration_seconds"]
+    candidates = list(_review_candidates(reference, spoken, alignment, duration))
+    report["anchor_review"] = "checked" if candidates else "not_needed"
+    if not candidates:
+        return
+    try:
+        reviews = reviewer(wav, candidates)
+    except Exception:
+        _LOGGER.warning("Independent anchor review unavailable", exc_info=True)
+        report["anchor_review"] = "unavailable"
+        return
+    for index, _, left, right in candidates:
+        if index not in reviews:
+            continue
+        word = reference[index]
+        finding_id = max((item["id"] for item in report["findings"]), default=0) + 1
+        context = {"start_seconds": round(max(0, left - _TAIL_SECONDS), 6),
+                   "end_seconds": round(min(duration, right + _TAIL_SECONDS), 6),
+                   "text": f"{reference[index - 1].text} … {reference[index + 1].text}"}
+        report["findings"].append({
+            "id": finding_id, "kind": "alignment_review", "basis": "ambiguous_edit_hubert_ctc_v1",
+            **_word_location(word), "context": context, "evidence": reviews[index],
+            "audio_url": f"/api/attempts/{report['attempt_id']}/findings/{finding_id}/audio",
+        })
+        report["word_timings"] = [w for w in report["word_timings"] if w["word_id"] != word.word_id]
+
+
+def retry_comparison(first, retry):
+    """Compare only the same immutable word location. Never use a tie-broken match."""
+    if (first.get("scope") != "article" or retry.get("scope") != "sentence"
+            or first["attempt_id"] != retry.get("first_attempt_id")
+            or any(first[key] != retry[key] for key in ("article_id", "version_id"))):
+        return []
+
+    def key(item):
+        return item["word_id"], item["start_offset"], item["end_offset"]
+
+    timings = {key(item): item for item in retry.get("word_timings", ())}
+    issues = {key(item): item for item in retry["findings"] if item.get("word_id") is not None}
+    comparison = []
+    for old in first["findings"]:
+        if (old["kind"] not in {"suspected_omission", "suspected_substitution", "alignment_review"}
+                or not retry["start_offset"] <= old["start_offset"] < old["end_offset"] <= retry["end_offset"]):
+            continue
+        timing, issue = timings.get(key(old)), issues.get(key(old))
+        status = "unconfirmed"
         word_time = None
-        if recognized is not None and recognized.has_interval(duration):
-            word_time = {"start_seconds": recognized.start, "end_seconds": recognized.end}
-        if recognized is not None:
-            status = "matched"
-        elif index in omitted_indices:
+        comparable = first["asr"] == retry["asr"] and first["assessment_version"] == retry["assessment_version"]
+        if comparable and issue and issue["kind"] == "suspected_omission":
             status = "suspected_omission"
-        else:
-            status = "unconfirmed"
+        elif (not issue and timing and timing["text"] == old["expected"]
+              and 0 <= timing["start_seconds"] < timing["end_seconds"] <= retry["duration_seconds"]
+              and comparable
+              and retry.get("anchor_review") != "unavailable"):
+            status = "matched"
+            word_time = {field: timing[field] for field in ("start_seconds", "end_seconds")}
         comparison.append({
-            "expected": word.text, "word_id": word.word_id, "start_offset": word.start,
+            "expected": old["expected"], "word_id": old["word_id"], "start_offset": old["start_offset"],
             "first_status": old["kind"], "first_context_audio_url": old["audio_url"],
             "retry_status": status, "retry_word_time": word_time,
+            "retry_context_audio_url": (issue or timing or {}).get("audio_url"),
         })
     return comparison
 
 
 class ReadingAttempts:
-    def __init__(self, local: Path, asr: Transcriber, pauses: PauseAnalyzer):
+    def __init__(self, local: Path, asr: Transcriber, pauses: PauseAnalyzer, reviewer=None):
         self._directory = local / "audio" / "attempts"
         self._asr = asr
         self._pauses = pauses
+        self._reviewer = reviewer
 
     def audio_path(self, attempt_id: str) -> Path:
         return self._directory / attempt_id / "reading.wav"
+
+    def review_saved(self, report, version):
+        reference = _reference(version)
+        if report["scope"] == "sentence":
+            reference = [w for w in reference if report["start_offset"] <= w.start and w.end <= report["end_offset"]]
+        spoken = tuple(Word(**w) for w in report["recognized_words"])
+        review_alignment(report, reference, spoken, _trace_alignment(reference, spoken),
+                         self.audio_path(report["attempt_id"]), self._reviewer)
 
     def create(self, store: ArticleStore, version: dict, recording: BinaryIO,
                *, retry: SentenceRetry | None = None) -> dict:
@@ -396,6 +463,7 @@ class ReadingAttempts:
                 "word_timings": _word_timings(version["body"], reference, result.words, alignment.stable_matches,
                                               duration, url),
             }
+            review_alignment(report, reference, result.words, alignment, staging / "reading.wav", self._reviewer)
             first_attempt_id = None
             if retry is not None:
                 first = retry.first
@@ -414,8 +482,8 @@ class ReadingAttempts:
                     "sentence_id": sentence_id, "sentence_text": retry.sentence["text"],
                     "start_offset": retry.sentence["start"], "end_offset": retry.sentence["end"],
                     "demo_audio_url": f"{article_url}/{demo_path}/demo",
-                    "comparison": _compare_omissions(first, reference, matched, omitted, duration),
                 })
+                report["comparison"] = retry_comparison(first, report)
             payload = json.dumps(report, ensure_ascii=False, allow_nan=False)
             saved = staging.rename(self._directory / attempt_id)
             try:

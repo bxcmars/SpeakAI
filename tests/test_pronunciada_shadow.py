@@ -27,7 +27,7 @@ def _native(words, *, offset=.2):
     native_words = []
     for index, word in enumerate(words):
         start = index * .45 + offset
-        native_words.append({"text": word, "start": start, "end": start + .3, "phones": [
+        native_words.append({"text": word, "score": .82, "start": start, "end": start + .3, "phones": [
             {"ipa": ipa, "start": start + j * .06, "end": start + (j + 1) * .06, "score": .9, "n_frames": 2}
             for j, ipa in enumerate(("s", "ə", "n"))]})
     return {"scores": {"accuracy": .82, "total": .8}, "completeness": 1, "audio": {}, "words": native_words}
@@ -121,6 +121,9 @@ class ShadowAssessmentTests(unittest.TestCase):
         first, second = _native(words[:3]), _native(words[4:])
         first["scores"]["accuracy"] = .6
         second["scores"]["accuracy"] = .9
+        for native in (first, second):
+            for word in native["words"]:
+                word["score"] = native["scores"]["accuracy"]
         provider.score.return_value = {"model_load_seconds": 1, "probes": [
             {"raw": first, "audio": {"rms_dbfs": -26}}, {"raw": second, "audio": {"rms_dbfs": -26}}]}
         receipt = evaluate(provider, Path("unused.wav"), text, report)
@@ -158,6 +161,33 @@ class ShadowAssessmentTests(unittest.TestCase):
         result = assess(probes[0], report, _native(self.words), {"rms_dbfs": -24})
         self.assertIn("content_alignment_ambiguous", result["issues"])
         self.assertEqual(result["scores"], {})
+
+    def test_unsupported_word_contributes_neither_coverage_nor_grade(self):
+        report = self.report | {"duration_seconds": 60}
+        for changes in ({"omitted": True}, {"phones": []}, {"score": None}):
+            native = _native(self.words, offset=.1)
+            native["words"][2].update({"score": 0} | changes)
+            provider = Mock()
+            provider.score.return_value = {"model_load_seconds": 1, "probes": [
+                {"raw": native, "audio": {"rms_dbfs": -28}}]}
+            summary = evaluate(provider, Path("unused"), self.text, report)["article"]
+            self.assertEqual(summary["covered_words"], 5)
+            self.assertEqual(summary["windows"][0]["covered_indices"], [0, 1, 3, 4, 5])
+            self.assertEqual(summary["reference_candidates"]["pronunciation_accuracy"], 82)
+
+    def test_short_edge_join_never_crosses_an_unstable_token_or_unaligned_audio(self):
+        text = "we can read clearly. this page is new today."
+        words = TOKEN.findall(text)
+        report = _report(words, text) | {"duration_seconds": 60}
+        report["word_timings"].pop(5)
+        report["recognized_words"][5]["text"] = "book"
+        probes = plan_probes(report, text)
+        self.assertEqual([p["text"] for p in probes], ["we can read clearly. this", "is new today"])
+        report["recognized_words"].insert(4, {"text": "extra", "start": 1.91, "end": 1.99})
+        self.assertEqual([p["text"] for p in plan_probes(report, text)], ["we can read clearly.", "is new today"])
+
+    def test_missing_audio_level_is_not_sufficient_evidence(self):
+        self.assertIn("low_recording_level", self.check(amplitude=None)["issues"])
 
     def test_wrong_long_reference_does_not_score_a_coincidental_fragment(self):
         words = "we can read this small page again today quietly at home with someone new".split()
