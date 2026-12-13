@@ -859,7 +859,10 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     actions.push(reportSelect, retryChoice, retryJump);
     const actionBox = el('div', 'retry-actions');
     actionBox.append(retryChoice, retryJump);
-    if (!article.deleted) reports.append(actionBox);
+    if (!article.deleted) {
+      if (!isRetry) reports.append(el('p', 'muted', '想再练一句？选择下方重读范围，点击“开始重读”，录音后提交即可对照首读。'));
+      reports.append(actionBox);
+    }
 
     if (!activeReport.findings?.length) findings.append(el('p', 'muted', '本次转写没有标出疑似朗读问题。'));
     else findings.append(el('p', 'muted', '这些提示来自转写对齐，请回听原声核对。'));
@@ -957,4 +960,11 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   setMode('follow');
   changeDemo(selectedSegment);
   renderReport();
+  if (route.action === 'record') {
+    recorder.panel.scrollIntoView({ block: 'center' });
+    recorder.focus();
+  } else if (route.action === 'retry' && retryChoice?.isConnected) {
+    retryChoice.scrollIntoView({ block: 'center' });
+    retryChoice.focus();
+  }
 }

@@ -58,5 +58,11 @@ class LearningTests(unittest.TestCase):
                 self.assertEqual(data["tasks"][0]["attempt_id"], "a0")
                 request(port, "DELETE", "/api/articles/1")
                 hidden = request(port, "POST", "/api/review-words")[1]
+                activity = request(port, "GET", "/api/learning-activity")[1]
+                self.assertEqual(len(activity), 5)
+                self.assertEqual(activity[0]["first_attempt_id"], "a1")
+                self.assertEqual(activity[0]["segment_id"], 0)
+                self.assertTrue(activity[-1]["deleted"])
+                self.assertNotIn("report", activity[0])
                 self.assertFalse(hidden["tasks"])
                 self.assertEqual(hidden["counts"], {"suspected_omission": 1})

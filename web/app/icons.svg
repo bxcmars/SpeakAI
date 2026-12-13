@@ -1,4 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="home" viewBox="0 0 24 24"><path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/></symbol>
   <symbol id="brand" viewBox="0 0 24 24"><path d="M3 11v2m4-7v12m5-15v18m5-15v12m4-7v2" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></symbol>
   <symbol id="headphones" viewBox="0 0 24 24"><path d="M3 14v-3a9 9 0 0 1 18 0v3M3 13h2a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h0a2 2 0 0 1-2-2zm18 0h-2a2 2 0 0 0-2 2v3a2 2 0 0 0 2 2h0a2 2 0 0 0 2-2z"/></symbol>
   <symbol id="file" viewBox="0 0 24 24"><path d="M6 3h8l5 5v13H5V4a1 1 0 0 1 1-1zm8 0v6h5M8 13h8m-8 4h8"/></symbol>

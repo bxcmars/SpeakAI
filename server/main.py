@@ -241,6 +241,10 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             raise HTTPException(404, "找不到这篇文章或指定的版本。")
         return version
 
+    @api.get("/api/learning-activity")
+    def learning_activity(store: Store):
+        return store.learning_activity()
+
     @api.post("/api/favorites")
     def favorites(legacy: list[int], store: Store):
         return store.favorites(legacy)

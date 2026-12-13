@@ -92,7 +92,7 @@ async function browser(label, audioFile, run) {
     '--disable-component-update', '--mute-audio', '--autoplay-policy=no-user-gesture-required',
     '--remote-debugging-port=0', '--user-data-dir=' + profile,
     '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
-    '--use-file-for-fake-audio-capture=' + audioFile + '%noloop', base + '/app/#library',
+    '--use-file-for-fake-audio-capture=' + audioFile + '%noloop', base + (label === 'first' ? '/app/' : '/app/#library'),
   ], label + '.log');
   let ws;
   const errors = [];
@@ -541,8 +541,12 @@ try {
   app = await server('start');
   const first = await browser('first', firstFile, async page => {
     await page.viewport(1672, 941);
-    await page.waitFor('.article-grid .empty');
-    await page.click('.rail > button.primary');
+    await page.waitFor('.sample-article');
+    await page.screenshot('home-empty');
+    await page.click('.sample-article');
+    assert.equal(await page.evaluate('document.querySelector("#editor textarea").value'), targetText);
+    await page.click('#editor .dialog-actions button');
+    await page.click('.quick-actions .primary');
     const { root } = await page.send('DOM.getDocument');
     const { nodeId } = await page.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#editor input[type=file]' });
     await page.send('DOM.setFileInputFiles', { nodeId, files: [join(evidence, 'lesson.DOCX')] });
@@ -559,11 +563,16 @@ try {
     await until(() => page.evaluate('document.querySelector("#editor label.field input:not([type])").value === "The Reading Habit"'), 'TXT import title');
     assert.equal(await page.evaluate('document.querySelector("#editor textarea").value'), targetText);
     await page.click('.dialog-actions button[type=submit]');
+    await page.waitFor('.reading-text');
+    await page.click('#primary-nav a[href="#library"]');
     await page.waitFor('.article-card');
     await page.click('.article-card .icon-button');
     await page.waitFor('.article-card .icon-button[aria-pressed="true"]');
-    await page.click('.article-card .primary');
+    await page.click('#primary-nav a[href="#home"]');
+    await page.waitFor('.quick-record');
+    await page.click('.quick-record');
     await page.waitFor('.reading-text');
+    assert.ok(await page.has('.record-main:focus'));
     assert.equal(await page.evaluate('Array.from(document.querySelectorAll(".inline-word")).filter(node => node.tabIndex === 0).length'), 1);
     assert.equal(await page.evaluate('(() => {const word=document.querySelector(".inline-word");word.focus();word.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight",bubbles:true}));return document.activeElement.textContent;})()'), 'usually');
     await page.click('.reading-text button[aria-label="听单词示范 aloud"]');
@@ -634,7 +643,7 @@ try {
       await until(() => page.evaluate('document.querySelector(".acoustic-panel .clip-player")?.currentTime > 0'), 'phone excerpt replay');
     }
     await page.evaluate('history.back(); true');
-    await page.waitFor('.article-card');
+    await page.waitFor('.today-retry');
     await page.evaluate('history.forward(); true');
     await page.waitFor('.findings .finding .slim');
     return { id, report: await (await fetch(base + '/api/attempts/' + id)).json() };
@@ -642,7 +651,10 @@ try {
 
   const retried = await browser('retry', retryFile, async page => {
     await page.waitFor('.article-card');
-    await page.evaluate('location.hash = ' + JSON.stringify('#training?attempt=' + first.id));
+    await page.click('#primary-nav a[href="#home"]');
+    await page.waitFor('.today-retry');
+    await page.click('.today-retry');
+    await page.waitFor('.retry-actions select:focus');
     await page.waitFor('.findings .finding .slim');
     await page.click('.findings .finding .slim');
     await page.waitFor('.target-bar:not([hidden])');
@@ -651,6 +663,12 @@ try {
     assert.equal(report.first_attempt_id, first.id);
     assert.equal(report.retry_segment_id, 0);
     assert.equal(await page.evaluate('new URLSearchParams(location.hash.split("?")[1]).get("attempt")'), retryId);
+    await page.click('#primary-nav a[href="#home"]');
+    await page.waitFor('.resume-practice');
+    assert.equal(await page.evaluate('document.querySelector(".task-count").textContent'), '2 / 2 已完成');
+    await page.click('.resume-practice');
+    await page.waitFor('.target-bar:not([hidden])');
+    assert.equal(await page.evaluate('document.querySelector(".report-content select").value'), retryId);
     return { retryId };
   });
 
@@ -829,15 +847,21 @@ try {
     const layouts = [];
     for (const [width, height] of [[1440, 900], [1280, 800], [768, 900], [390, 844]]) {
       await page.viewport(width, height);
-      for (const [section, ready] of [['library', '.article-card'], ['training', '.reading-text'], ['records', '.record-row']]) {
+      for (const [section, ready] of [['home', '.resume-practice'], ['library', '.article-card'], ['training', '.reading-text'], ['records', '.record-row']]) {
         if (width === 390) await page.click('#menu-toggle');
         await page.click('#primary-nav a[href="#' + section + '"]');
         await page.waitFor(ready);
         const overflow = await page.evaluate('document.documentElement.scrollWidth > window.innerWidth');
         assert.equal(overflow, false, width + 'px ' + section + ' overflow');
-        if (width === 1280 && section !== 'records') {
+        if (width === 1280 && ['library', 'training'].includes(section)) {
           await checkFixedRail(page, section);
           await page.viewport(width, height);
+        }
+        if (section === 'home') {
+          await page.screenshot('home-' + width);
+          await page.click('.month-switch button:first-child');
+          await page.click('.month-switch button:last-child');
+          assert.ok(await page.has('.month-grid [aria-current="date"][aria-pressed="true"]'));
         }
         layouts.push(width + '×' + height + ' ' + section);
         if (width === 390 && section === 'training') await page.screenshot('training-mobile');

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { learningSummary } from '../web/app/activity.mjs';
 import { listeningRanges, practiceCue, retrySummary } from '../web/app/practice.mjs';
 import { countReadingTokens, dailyDurations, findRetrySegment, parseRoute, partitionText, readingParts, routeFor } from '../web/app/model.mjs';
 
@@ -88,4 +89,34 @@ test('listening uses exact original offsets, keeps timings and never invents a w
   ] };
   assert.deepEqual(listeningRanges(report, chars), [first, { start_offset: 7, end_offset: 11, finding: gap }]);
   assert.equal(report.word_timings.length, 1);
+});
+
+test('learning weeks start on local Monday and count each linked recording once', () => {
+  const now = new Date(2026, 11, 14, 9);
+  const entry = { article_id: 1, version_id: 2, duration_seconds: 5, attempt_id: 'first',
+    created_at: new Date(2026, 11, 14, 0, 1).toISOString() };
+  const retry = { ...entry, first_attempt_id: 'first', attempt_id: 'retry', segment_id: 0,
+    created_at: new Date(2026, 11, 14, 0, 2).toISOString() };
+  const summary = learningSummary([entry, retry,
+    { ...entry, created_at: new Date(2026, 11, 13, 23, 59).toISOString() },
+    { ...entry, created_at: 'bad' }, { ...entry, created_at: new Date(2026, 11, 15).toISOString() }], now);
+  assert.deepEqual(summary.week, { first: 1, retries: 1, seconds: 10, days: 1 });
+  assert.equal(summary.days.size, 2);
+  assert.ok(summary.completed);
+  assert.equal(summary.latest.segment_id, 0);
+  for (const mismatch of [{ first_attempt_id: 'other' }, { version_id: 3 }, { article_id: 5 }]) {
+    assert.equal(learningSummary([entry, { ...retry, ...mismatch }], now).completed, false);
+  }
+});
+
+test('empty and archived activities never lead to a deleted recording task', () => {
+  const now = new Date(2026, 11, 13, 20);
+  const row = { attempt_id: 'old', created_at: now.toISOString(), deleted: true };
+  assert.equal(learningSummary([], now).read, false);
+  const data = learningSummary([row], now);
+  assert.equal(data.latest, undefined);
+  assert.equal(data.first, undefined);
+  assert.equal(data.week.days, 1);
+  assert.equal(parseRoute('#home').page, 'home');
+  assert.equal(parseRoute('#training?article=1&action=record').action, 'record');
 });
