@@ -27,7 +27,8 @@ def _issues(report: dict) -> list[dict]:
 
 def _practice_items(report: dict) -> list[dict]:
     # Timing conflicts belong in the listening queue only, never in error trends.
-    return _issues(report) + [f for f in report.get("findings") or [] if f.get("kind") == "alignment_review"]
+    return [item for item in report.get("findings") or [] if not item.get("user_disputed")
+            and (item.get("kind") in ISSUE_KINDS or item.get("kind") == "alignment_review")]
 
 
 def _same_word(item, row):
@@ -60,6 +61,8 @@ def recommended_practice(article: dict, first: dict, retries: list[dict], *, lim
             issues = _practice_items(latest)
             older = latest.get("findings_version", 1) < first.get("findings_version", 1)
             for item in original:
+                if any(other.get("user_disputed") and _same_word(item, other) for other in latest["findings"]):
+                    continue
                 if item["kind"] == "alignment_review":
                     if any(_same_word(item, other) for other in issues):
                         continue

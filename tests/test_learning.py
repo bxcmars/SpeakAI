@@ -66,3 +66,30 @@ class LearningTests(unittest.TestCase):
                 self.assertNotIn("report", activity[0])
                 self.assertFalse(hidden["tasks"])
                 self.assertEqual(hidden["counts"], {"suspected_omission": 1})
+
+    def test_review_marks_are_reversible_scoped_and_never_change_raw_evidence(self):
+        with TemporaryDirectory() as root:
+            path = Path(root) / "reviews.db"
+            store = ArticleStore(path)
+            article = store.create("Reading", "Fresh air.")
+            for key in ("one", "two"):
+                raw = json.dumps(dict(attempt_id=key, version_id=article["version_id"], article_id=article["article_id"],
+                                      created_at="2026-12-05T08:00:00+00:00", duration_seconds=3, scope="article",
+                                      findings=[finding("Fresh", 1, 0) | {"id": 1}], mode="independent",
+                                      asr=MODEL, assessment_version=1, recognized_words=[{"text": "air"}]))
+                store.save_attempt(key, article["version_id"], raw)
+            mark = "/api/attempts/two/findings/1/misrecognition"
+            url = "/api/articles/1/insights?first_attempt_id=two"
+            with running_server(path) as port:
+                self.assertEqual(request(port, "GET", "/api/phone-examples/unknown/demo")[0], 404)
+                self.assertEqual(request(port, "PUT", mark.replace("/1/", "/9/"), {"selected": True})[0], 404)
+                self.assertEqual(request(port, "PUT", mark, {"selected": True})[0], 200)
+            with running_server(path) as port:
+                self.assertTrue(request(port, "GET", "/api/attempts/two")[1]["findings"][0]["user_disputed"])
+                self.assertNotIn("user_disputed", request(port, "GET", "/api/attempts/one")[1]["findings"][0])
+                self.assertEqual(store.get_attempt("two"), raw)
+                self.assertFalse(request(port, "GET", url)[1]["recommendations"])
+                self.assertEqual(request(port, "POST", "/api/review-words")[1]["counts"]["suspected_omission"], 1)
+                self.assertEqual(request(port, "PUT", mark, {"selected": False})[0], 200)
+                self.assertTrue(request(port, "GET", url)[1]["recommendations"])
+                self.assertEqual(request(port, "POST", "/api/review-words")[1]["counts"]["suspected_omission"], 2)

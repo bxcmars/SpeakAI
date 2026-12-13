@@ -1,4 +1,5 @@
 import { analyzePronunciation, getPronunciadaReference, getPronunciation, requestPronunciadaReference } from './api.mjs';
+import { phoneLesson } from './practice.mjs';
 import { button, el, panel } from './ui.mjs';
 
 const minimumRadarAxes = 3;
@@ -153,7 +154,7 @@ const referenceReasons = {
 function drawReference(container, result, scope, singleSentence, requestScore) {
   container.replaceChildren();
   if (result.status === 'disabled') return;
-  container.append(el('p', 'muted', 'Pronunciada 学习参考'));
+  container.append(el('p', 'reference-caption', 'Pronunciada 学习参考 · 不计入正式成绩'));
   if (result.can_request && result.status === 'unavailable') {
     const run = button(result.reason === 'no_receipt' ? '获取学习参考' : '重新检查', 'volume', 'button secondary slim');
     const note = result.reason === 'no_receipt'
@@ -165,7 +166,6 @@ function drawReference(container, result, scope, singleSentence, requestScore) {
   }
   const article = result.scope === 'article';
   const coverage = article && scope === 'article' && result.coverage;
-  if (coverage) container.append(el('p', 'muted', `已评分片段包含 ${coverage.covered_words} / ${coverage.target_words} 个原文词`));
   if (result.status === 'pending' || result.status === 'delayed') {
     const message = result.status === 'pending' ? '正在本机分析这段录音，首次加载模型需要一些时间…' : '参考评测暂未返回，可稍后重新打开报告。';
     container.append(el('p', 'muted', message));
@@ -181,6 +181,10 @@ function drawReference(container, result, scope, singleSentence, requestScore) {
     const reason = Object.hasOwn(referenceReasons, result.reason) ? referenceReasons[result.reason] : '本次录音暂无可用参考分。';
     container.append(el('p', 'muted', reason), el('p', 'muted', '可先回听原声，在重读范围里选一个完整句练习。'));
     return;
+  }
+  if (article) {
+    const percent = (100 * coverage.covered_words / coverage.target_words).toFixed(1);
+    container.append(el('p', 'muted', `已评分片段包含 ${coverage.covered_words} / ${coverage.target_words} 个原文词 · 覆盖 ${percent}%`));
   }
   const list = el('dl', 'reference-score-grid');
   const cell = el('div', 'score-cell');
@@ -225,9 +229,11 @@ export function acousticPanel(report, playClip, {singleSentence = false, coach} 
     details.append(el('summary', '', '可回听的音素（' + result.phones.length + '）'));
     for (const phone of result.phones.slice(0, shown)) {
       const item = el('div', 'finding');
-      const expected = phone.expected_phone ? ' · 目标 /' + phone.expected_phone + '/' : '';
+      const target = phoneLesson(phone.expected_phone);
+      const expected = target ? ' · 目标 /' + target.ipa + '/' : phone.expected_phone ? ' · 目标编码 ' + phone.expected_phone : '';
       item.append(el('strong', '', (phone.word ?? '') + expected));
-      const observed = phone.observed_phone ? '声学候选 /' + phone.observed_phone + '/ · ' : '';
+      const candidate = phoneLesson(phone.observed_phone);
+      const observed = candidate ? '声学候选 /' + candidate.ipa + '/ · ' : '';
       item.append(el('p', '', observed + Number(phone.start_seconds).toFixed(2) + '–' + Number(phone.end_seconds).toFixed(2) + ' 秒'));
       if (phone.audio_url) {
         const replay = button('回听音素', 'play', 'button secondary slim');

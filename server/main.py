@@ -302,7 +302,8 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         if selected and not article.get("deleted"):
             first = get_attempt(selected["attempt_id"], store)
             retries = [_read_report(item, store, first) for item in store.list_retries(first["attempt_id"])]
-            queue = recommended_practice(article, first, retries, limit=None)
+            queue = recommended_practice(article, store.with_reviews(first),
+                                         [store.with_reviews(r) for r in retries], limit=None)
             marks = store.task_marks(first["attempt_id"], [task["segment_id"] for task in queue])
             for task in queue:
                 task.update(marks[task["segment_id"]])
@@ -374,6 +375,19 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         url = api.url_path_for("retry_segment_demo", article_id=article_id, version_id=version_id, segment_id=segment_id)
         return _demo_track(segment, url, voice, timings)
 
+    # Fixed example vocabulary only. Use the same local voice and cache as word demonstrations.
+    examples = frozenset("""
+        bad bat bed bird boy buy caught cheap chip coat cot den fan fool full goat heat
+        hot hut jeep jet late let light no now pat pleasure pressure red ride right seat
+        sheep ship sin sing sip sum sun ten then thin van vest vine west wine yet zip
+    """.split())
+
+    @api.get("/api/phone-examples/{word}/demo")
+    def example_demo(word: str, voice: DemoVoice = DEFAULT_DEMO_VOICE) -> FileResponse:
+        if word not in examples:
+            raise HTTPException(404, "没有这个音素例词。")
+        return _demo_response({"id": word, "text": word}, voice)
+
     @api.get("/api/articles/{article_id}/versions/{version_id}/words/{word_id}/demo")
     def word_demo(article_id: int, version_id: int, word_id: int, store: Store,
                   voice: DemoVoice = DEFAULT_DEMO_VOICE) -> FileResponse:
@@ -443,6 +457,20 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         return report
 
     @api.get("/api/attempts/{attempt_id}")
+    def reading_with_reviews(attempt_id: str, store: Store) -> dict:
+        return store.with_reviews(get_attempt(attempt_id, store))
+
+    @api.put("/api/attempts/{attempt_id}/findings/{finding_id}/misrecognition")
+    def mark_misrecognition(attempt_id: str, finding_id: int, flag: Flag, store: Store):
+        report = get_attempt(attempt_id, store)
+        item = next((f for f in report.get("findings", []) if f.get("id") == finding_id), None)
+        if not item or item.get("kind") not in {
+                "suspected_omission", "suspected_substitution", "suspected_addition",
+                "suspected_repetition", "alignment_review"}:
+            raise HTTPException(404, "找不到这条转写提示。")
+        store.mark_misrecognition(attempt_id, item, flag.selected)
+        return flag
+
     def get_attempt(attempt_id: str, store: Store) -> dict:
         report = store.get_attempt(attempt_id)
         if report is None:
@@ -558,7 +586,7 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
     @api.get("/api/attempts/{attempt_id}/retries")
     def list_retries(attempt_id: str, store: Store) -> list[dict]:
         first = _get_first_attempt(attempt_id, store)
-        return [_read_report(report, store, first) for report in store.list_retries(attempt_id)]
+        return [store.with_reviews(_read_report(report, store, first)) for report in store.list_retries(attempt_id)]
 
     @api.get("/api/attempts/{attempt_id}/audio")
     def attempt_audio(attempt_id: str, store: Store) -> FileResponse:

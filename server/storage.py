@@ -60,6 +60,12 @@ CREATE TABLE IF NOT EXISTS practice_tasks (
     skipped INTEGER,
     PRIMARY KEY (attempt_id, segment_id)
 );
+CREATE TABLE IF NOT EXISTS misrecognitions (
+    attempt_id TEXT NOT NULL REFERENCES attempts(id),
+    finding_id INTEGER NOT NULL,
+    fingerprint TEXT NOT NULL,
+    PRIMARY KEY(attempt_id, finding_id)
+);
 CREATE TABLE IF NOT EXISTS review_words (
     word TEXT PRIMARY KEY,
     status TEXT NOT NULL DEFAULT 'review' CHECK(status IN ('review','focus','mastered'))
@@ -189,6 +195,34 @@ class ArticleStore:
                 db.execute("INSERT INTO attempt_retries (attempt_id, first_attempt_id) VALUES (?, ?)",
                            (attempt_id, first_attempt_id))
 
+    @staticmethod
+    def _finding_key(item):
+        fields = ("kind", "basis", "start_offset", "end_offset", "expected", "spoken", "word_id")
+        return sha256(repr(tuple(item.get(k) for k in fields)).encode()).hexdigest()
+
+    def mark_misrecognition(self, attempt_id, item, selected):
+        with closing(self._connect()) as db, db:
+            if selected:
+                db.execute("INSERT OR REPLACE INTO misrecognitions VALUES (?, ?, ?)",
+                           (attempt_id, item["id"], self._finding_key(item)))
+            else:
+                db.execute("DELETE FROM misrecognitions WHERE attempt_id=? AND finding_id=?",
+                           (attempt_id, item["id"]))
+
+    def with_reviews(self, report, marks=None):
+        attempt = report.get("attempt_id")
+        if marks is None:
+            with closing(self._connect()) as db:
+                marks = {(attempt, r[0]): r[1] for r in db.execute(
+                    "SELECT finding_id, fingerprint FROM misrecognitions WHERE attempt_id=?", (attempt,))}
+        if not marks:
+            return report
+        # Never mutate the cached legacy report or the saved evidence.
+        return report | {"findings": [
+            item | {"user_disputed": True} if (attempt, item.get("id")) in marks
+            and marks[(attempt, item["id"])] == self._finding_key(item) else item
+            for item in report.get("findings") or []]}
+
     def favorites(self, legacy=(), update=None):
         with closing(self._connect()) as db, db:
             if legacy:
@@ -202,7 +236,9 @@ class ArticleStore:
     def review_words(self, read_report):
         from .learning import overview
         with closing(self._connect()) as db, db:
-            words, counts, changes, tasks = overview(db, lambda raw: read_report(raw, self))
+            marks = {(row[0], row[1]): row[2] for row in db.execute(
+                "SELECT attempt_id, finding_id, fingerprint FROM misrecognitions")}
+            words, counts, changes, tasks = overview(db, lambda raw: self.with_reviews(read_report(raw, self), marks))
             states = dict(db.execute("SELECT word, status FROM review_words"))
             db.executemany("INSERT OR IGNORE INTO review_words(word) VALUES (?)",
                            [(w,) for w in words if w not in states])

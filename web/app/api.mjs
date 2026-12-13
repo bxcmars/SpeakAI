@@ -113,3 +113,6 @@ export const getReviewWords = () => request('/api/review-words', { method: 'POST
 export const saveWord = (word, status) => save('/api/review-words/' + encodeURIComponent(word), { status });
 export const saveTask = (task, field, selected, legacy = false) => save(
   '/api/tasks/' + encodeURIComponent(task.attempt_id) + '/' + task.segment_id + '/' + field + (legacy ? '?legacy=true' : ''), { selected });
+
+export const markMisrecognition = (attempt, id, selected) =>
+  save(attemptPath(attempt) + '/findings/' + id + '/misrecognition', { selected });

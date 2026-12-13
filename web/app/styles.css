@@ -490,3 +490,16 @@ dialog::backdrop { background: rgb(28 26 48 / 40%); }
   .home-main .stat-value { font-size: 16px; }
   .month-grid button { height: 37px; }
 }
+
+.phone-guide { padding: 16px 20px; }
+.phone-guide summary { cursor: pointer; font-weight: 650; color: var(--brand-dark); }
+.phone-guide > p, .phone-guide select { margin-top: 10px; }
+.phone-lesson { display: grid; gap: 8px; margin-block: 10px; }
+.phone-example { padding: 10px; border: 1px solid var(--line); background: var(--surface); border-radius: 10px; }
+.phone-example p, .review-note { font-size: 14px; color: var(--muted); }
+.phone-example p { margin-top: 6px; }
+.finding .dispute[aria-pressed="true"] { background: var(--brand-soft); color: var(--brand-dark); }
+.pronunciada-reference:not(:empty) { border: 1px solid #dcd6ff; border-radius: 12px; padding: 12px; background: #fbfaff; }
+.reference-caption { color: var(--brand-dark); font-size: 14px; font-weight: 650; }
+.reference-score-grid .score-cell { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.reference-score-grid dd { font-size: 21px; font-variant-numeric: tabular-nums; }

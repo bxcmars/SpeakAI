@@ -63,6 +63,7 @@ test('reference scores identify their scope and never create a formal radar', as
     coverage: {covered_words: 35, target_words: 50},
     dimensions: {pronunciation_accuracy: {tier: 'reference', score: 81}, overall: {tier: 'unavailable'}}});
   assert.match(notes(reference), /学习参考/);
+  assert.match(notes(reference), /覆盖 70.0%/);
   assert.match(notes(reference), /35\s*\/\s*50/);
   assert.deepEqual(scoreLabels(reference), [['已覆盖片段的发音准确度', '81.0 / 100']]);
   assert.equal(Boolean(chart(reference)), false);
