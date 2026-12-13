@@ -1,4 +1,6 @@
 :root {
+  /* Keep the centered shell in place as pages load and vertical overflow changes. */
+  scrollbar-gutter: stable;
   color-scheme: light;
   --brand: #6252e8;
   --brand-dark: #5040d0;
@@ -14,6 +16,10 @@
   --radius: 17px;
   --shadow: 0 4px 15px rgb(37 29 82 / 4%);
   --font: Inter, "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+}
+
+@supports not (scrollbar-gutter: stable) {
+  html { overflow-y: scroll; }
 }
 
 *, *::before, *::after { box-sizing: border-box; }

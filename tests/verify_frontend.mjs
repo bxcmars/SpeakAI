@@ -194,6 +194,24 @@ async function browser(label, audioFile, run) {
   }
 }
 
+async function checkRecordWidths(page) {
+  for (const width of [1920, 1440]) {
+    await page.viewport(width, 760);
+    await page.click('#primary-nav a[href="#records"]');
+    await page.waitFor('.record-row');
+    const measure = () => page.evaluate(`(() => {
+      const box = selector => document.querySelector(selector).getBoundingClientRect();
+      return [box('.wordmark').left, box('.page-records .rail').left,
+        box('.records-workspace').left, box('.records-workspace').width];
+    })()`);
+    const before = await measure();
+    await page.click('.page-records .rail a[href="#records?view=compare"]');
+    await page.waitFor('#comparison');
+    const after = await measure();
+    assert.deepEqual(after, before, 'Long and short pages must keep the header, rail and workspace aligned at ' + width);
+  }
+}
+
 async function saveExample(title, body) {
   const response = await fetch(base + '/api/articles', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, body }),
@@ -637,6 +655,8 @@ try {
   app = await server('restart');
   const checked = await browser('verified', firstFile, async page => {
     await page.waitFor('.article-card .icon-button[aria-pressed="true"]');
+    await checkRecordWidths(page);
+    await page.click('#primary-nav a[href="#library"]');
     await page.viewport(1672, 941);
     await page.waitFor('.article-card');
     assert.equal(await page.evaluate('document.querySelectorAll(".article-card").length'), 6);
