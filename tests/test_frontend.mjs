@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { practiceCue, retrySummary } from '../web/app/practice.mjs';
+import { listeningRanges, practiceCue, retrySummary } from '../web/app/practice.mjs';
 import { countReadingTokens, dailyDurations, findRetrySegment, parseRoute, partitionText, readingParts, routeFor } from '../web/app/model.mjs';
 
 test('history routes preserve a retry segment at character offset zero', () => {
@@ -66,4 +66,16 @@ test('practice targets are dictionary cues and comparisons are tied to a first r
   for (const change of [{version_id: 6}, {article_id: 3}, {first_attempt_id: 'other'}, {comparison: []}]) {
     assert.equal(retrySummary(first, { ...retry, ...change }), null);
   }
+});
+
+test('listening uses exact original offsets, keeps timings and never invents a word span', () => {
+  const chars = Array.from('🎵 read read');
+  const first = { start_offset: 2, end_offset: 6, audio_url: '/word' };
+  const gap = { start_offset: 7, end_offset: 11, expected: 'read', kind: 'alignment_review', audio_url: '/context' };
+  const report = { word_timings: [first], findings: [
+    { ...gap, expected: 'wrong' }, { ...gap, audio_url: null }, { ...gap, ...first },
+    { ...gap, kind: 'suspected_addition' }, gap, gap,
+  ] };
+  assert.deepEqual(listeningRanges(report, chars), [first, { start_offset: 7, end_offset: 11, finding: gap }]);
+  assert.equal(report.word_timings.length, 1);
 });

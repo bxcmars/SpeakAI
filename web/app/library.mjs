@@ -142,6 +142,11 @@ export async function showLibrary(root, { openEditor, reload }) {
     const excerpt = el('p', 'excerpt', article.body);
     excerpt.lang = 'en';
     const activity = el('p', 'activity', hasHistory ? article.history.length + ' 次首读 · ' + formatDate(article.history[0].created_at) : '还没有朗读记录');
+    const recent = article.history.find(item => item.version_id === article.version_id);
+    if (recent && !article.deleted) {
+      activity.append(link('回看上次朗读', routeFor('training', { article: article.article_id, attempt: recent.attempt_id }),
+        'headphones', 'recent-reading'));
+    }
     const actions = el('div', 'card-actions');
     const deletion = deletionControl(article, item);
     if (article.deleted) {

@@ -40,3 +40,19 @@ export function retrySummary(first, retry) {
     + ' 处，仍疑似漏读 ' + omitted + ' 处，待核听 ' + (rows.length - matched - omitted)
     + ' 处。转写匹配不能证明发音正确。';
 }
+
+// A missing word has no word timing. Only use its own recorded context.
+export function listeningRanges(report, characters) {
+  const words = report?.word_timings ?? [];
+  const ranges = [...words];
+  for (const finding of report?.findings ?? []) {
+    const { start_offset: start, end_offset: end } = finding;
+    if (!['suspected_omission', 'suspected_substitution', 'alignment_review'].includes(finding.kind)
+        || !finding.audio_url || !Number.isInteger(start) || !Number.isInteger(end)
+        || start < 0 || end <= start || end > characters.length
+        || characters.slice(start, end).join('') !== finding.expected
+        || ranges.some(row => row.start_offset < end && start < row.end_offset)) continue;
+    ranges.push({ start_offset: start, end_offset: end, finding });
+  }
+  return ranges.sort((a, b) => a.start_offset - b.start_offset);
+}
