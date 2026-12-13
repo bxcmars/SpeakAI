@@ -491,9 +491,34 @@ dialog::backdrop { background: rgb(28 26 48 / 40%); }
   .month-grid button { height: 37px; }
 }
 
-.phone-guide { padding: 16px 20px; }
-.phone-guide summary { cursor: pointer; font-weight: 650; color: var(--brand-dark); }
-.phone-guide > p, .phone-guide select { margin-top: 10px; }
+.phone-controls, .sound-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.phone-layout { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(325px, 1fr); gap: 18px; align-items: start; }
+.phone-groups { min-width: 0; display: grid; gap: 16px; }
+.phone-layout .panel { padding: 20px; }
+.phone-comparison { position: sticky; top: 92px; scroll-margin-top: 90px; }
+.phone-comparison .audio { margin-top: 8px; }
+.phone-comparison .muted:not(:empty) { margin-top: 12px; font-size: 14px; }
+.sound-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 9px; margin-top: 16px; }
+.sound-tile { display: grid; gap: 2px; padding: 9px 3px; background: var(--page); border: 1px solid transparent; border-radius: 11px; color: var(--muted); font-size: 13px; }
+.sound-tile strong { font-size: 19px; color: var(--strong); }
+.sound-tile:hover { border-color: var(--brand); }
+.sound-tile[aria-pressed=true], .sound-tile[aria-pressed=true] strong { background: var(--brand); color: white; }
+.sound-card { margin-top: 14px; padding: 16px; border-radius: 12px; background: var(--page); }
+.sound-card:first-child { background: var(--brand-soft); }
+.sound-label { font-size: 13px; color: var(--muted); font-weight: 650; }
+.sound-card:first-child .sound-label, .sound-line strong { color: var(--brand-dark); }
+.sound-line { font-size: 19px; margin: 6px 0 10px; }
+.sound-line strong { font-size: 26px; }
+.sound-line button { margin-left: auto; }
+@media (max-width: 850px) {
+  .phone-layout { grid-template-columns: minmax(0, 1fr); }
+  .phone-comparison { position: static; grid-row: 1; }
+  .phone-guide .workspace-heading { flex-direction: column; align-items: start; }
+  .phone-layout .panel { padding: 14px; }
+  .sound-grid { grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 6px; }
+  .sound-card { padding: 12px; }
+}
+@media (max-height: 660px) { .phone-comparison { position: static; } }
 .phone-lesson { display: grid; gap: 8px; margin-block: 10px; }
 .phone-example { padding: 10px; border: 1px solid var(--line); background: var(--surface); border-radius: 10px; }
 .phone-example p, .review-note { font-size: 14px; color: var(--muted); }
@@ -503,3 +528,46 @@ dialog::backdrop { background: rgb(28 26 48 / 40%); }
 .reference-caption { color: var(--brand-dark); font-size: 14px; font-weight: 650; }
 .reference-score-grid .score-cell { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
 .reference-score-grid dd { font-size: 21px; font-variant-numeric: tabular-nums; }
+
+/* Keep the reading controls in view while reviewing a long assessment. */
+@media (min-width: 711px) {
+  .training-shell .workspace { padding-block: 16px; }
+  .feedback {
+    position: sticky;
+    top: 92px;
+    align-self: start;
+    max-height: calc(100dvh - 108px);
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scrollbar-width: thin;
+    scrollbar-gutter: stable;
+    grid-auto-rows: max-content;
+    padding: 2px;
+  }
+}
+@media (min-width: 711px) and (min-height: 540px) {
+  .training-shell { height: calc(100dvh - 76px); grid-template-rows: minmax(0, 1fr); }
+  .training-shell .workspace { min-height: 0; }
+  .training-grid { height: 100%; grid-template-rows: minmax(0, 1fr); }
+  .feedback { position: static; max-height: 100%; }
+  .training-left {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    padding: 2px;
+  }
+  .training-left .reader { display: flex; flex-direction: column; flex: 1 0 auto; }
+  .reader > :not(.reading-text), .training-left .recorder { flex: none; }
+  .training-left .reading-text { height: 105px; min-height: 105px; max-height: none; flex: 1 0 105px; }
+}
+@media (min-width: 711px) and (max-width: 965px) and (min-height: 540px) {
+  .training-shell { grid-template-rows: auto minmax(0, 1fr); }
+}
+@media (min-width: 711px) and (max-height: 850px) {
+  .reader-heading, .demo-area, .recorder { padding-block: 10px; }
+  .training-left .reading-text { padding-block: 10px; }
+  .record-time { margin-block: 2px; font-size: 21px; }
+  .training-left, .reader-heading { gap: 8px; }
+}

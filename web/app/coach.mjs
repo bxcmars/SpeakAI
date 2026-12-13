@@ -1,6 +1,8 @@
 import { phoneLesson, targets } from './practice.mjs';
-import { button, el, select } from './ui.mjs';
+import { button, el, heading, panel, select } from './ui.mjs';
 import { markMisrecognition } from './api.mjs';
+
+const exampleUrl = (text, voice) => '/api/phone-examples/' + text + '/demo?voice=' + voice.value;
 
 function lesson(lessonData, voice, play) {
   const box = el('div', 'phone-lesson');
@@ -10,7 +12,7 @@ function lesson(lessonData, voice, play) {
   ]) {
     const row = el('div', 'phone-example');
     const hear = button('/' + ipa + '/ · ' + text, 'volume', 'button secondary slim');
-    hear.onclick = () => play('/api/phone-examples/' + text + '/demo?voice=' + voice.value,
+    hear.onclick = () => play(exampleUrl(text, voice),
       '慢速例词 · ' + text, undefined, box, [], 0.75);
     row.append(hear, el('p', '', tip));
     box.append(row);
@@ -18,22 +20,97 @@ function lesson(lessonData, voice, play) {
   return box;
 }
 
-export function phoneGuide(voice, play) {
-  const guide = el('details', 'panel phone-guide');
-  const picker = select('选择目标音素', targets.map(key => {
-    const { ipa, example } = phoneLesson(key);
-    return [key, '/' + ipa + '/ · ' + example];
-  }));
-  const body = el('div');
-  picker.onchange = () => {
-    body.querySelector('audio')?.pause();
-    body.replaceChildren(lesson(phoneLesson(picker.value), voice, play));
+const vowels = new Set('AA AE AH AO AW AY EH ER EY IH IY OW OY UH UW'.split(' '));
+
+export function showPhonemes(root) {
+  const page = el('div', 'home-page phone-guide');
+  const header = el('div', 'workspace-heading');
+  const controls = el('div', 'phone-controls');
+  const voice = select('示范口音', [['american', '美式英语'], ['british', '英式英语']]);
+  const speed = select('示范速度', [['0.75', '慢速 0.75×'], ['1', '原速 1×']]);
+  controls.append(voice, speed);
+  header.append(heading('音素示范', '选择音素，听例词，比较两种发音动作。音标按常见美音标注。'), controls);
+
+  const layout = el('div', 'phone-layout');
+  const library = el('div', 'phone-groups');
+  const compare = panel('发音对照', 'headphones');
+  compare.classList.add('phone-comparison');
+  const pair = el('div');
+  const audio = el('audio', 'audio');
+  audio.controls = true;
+  audio.hidden = true;
+  const status = el('p', 'muted');
+  status.setAttribute('role', 'status');
+  compare.append(pair, status, audio);
+  const stop = () => {
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+    audio.hidden = true;
+    status.textContent = '';
   };
-  picker.value = 'TH';
-  picker.onchange();
-  guide.append(el('summary', '', '音素跟练 · ' + targets.length + ' 个常用音素'),
-    el('p', 'muted', '按常见美音标注。选择目标音素，点例词听慢速示范，再对照两种发音动作。'), picker, body);
-  return guide;
+  speed.onchange = () => { audio.playbackRate = Number(speed.value); };
+  voice.onchange = stop;
+  async function play(text) {
+    audio.defaultPlaybackRate = Number(speed.value);
+    audio.src = exampleUrl(text, voice);
+    speed.onchange();
+    audio.hidden = false;
+    audio.setAttribute('aria-label', '例词示范 ' + text);
+    status.textContent = '正在加载示范 · ' + text;
+    try {
+      await audio.play();
+      status.textContent = '例词示范 · ' + text;
+    } catch (error) {
+      if (error.name !== 'AbortError') status.textContent = '无法播放示范，请检查本机语音资源后重试。';
+    }
+  }
+
+  let selected;
+  function choose(key, tile) {
+    stop();
+    selected?.setAttribute('aria-pressed', 'false');
+    selected = tile;
+    tile.setAttribute('aria-pressed', 'true');
+    const data = phoneLesson(key);
+    pair.replaceChildren();
+    for (const [label, ipa, text, tip] of [
+      ['目标音', data.ipa, data.example, data.tip],
+      ['易混音', data.alternate, data.contrast, data.difference],
+    ]) {
+      const card = el('div', 'sound-card');
+      const line = el('div', 'sound-line');
+      const listen = button('听例词', 'volume', 'button secondary slim');
+      listen.setAttribute('aria-label', '听例词 ' + text);
+      listen.onclick = () => play(text);
+      line.append(el('strong', '', '/' + ipa + '/'), el('span', '', text), listen);
+      card.append(el('span', 'sound-label', label), line, el('p', '', tip));
+      pair.append(card);
+    }
+  }
+
+  for (const [name, isVowel] of [['元音', true], ['辅音', false]]) {
+    const keys = targets.filter(key => vowels.has(key) === isVowel);
+    const group = panel(name + ' · ' + keys.length, 'volume');
+    const grid = el('div', 'sound-grid');
+    for (const key of keys) {
+      const { ipa, example } = phoneLesson(key);
+      const tile = button('', null, 'sound-tile');
+      tile.append(el('strong', '', '/' + ipa + '/'), el('span', '', example));
+      tile.setAttribute('aria-pressed', 'false');
+      tile.onclick = () => {
+        choose(key, tile);
+        if (matchMedia('(max-width: 850px)').matches) compare.scrollIntoView({ block: 'start' });
+      };
+      grid.append(tile);
+      if (key === 'TH') choose(key, tile);
+    }
+    group.append(grid);
+    library.append(group);
+  }
+  layout.append(library, compare);
+  page.append(header, layout);
+  root.replaceChildren(page);
 }
 
 export function addLesson(host, phone, word, voice, play, demo, original) {

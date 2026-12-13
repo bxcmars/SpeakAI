@@ -1,5 +1,5 @@
 import { demoUrl, getArticle, getAttempt, getDemoTrack, getRetries, listArticles, wordDemoUrl } from './api.mjs';
-import { addLesson, phoneGuide, reviewControl } from './coach.mjs';
+import { addLesson, reviewControl } from './coach.mjs';
 import { listeningRanges, retrySummary } from './practice.mjs';
 import { acousticPanel } from './acoustic.mjs';
 import { countReadingTokens, findRetrySegment, formatDate, readingParts, routeFor } from './model.mjs';
@@ -102,6 +102,8 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   const workspace = el('div', 'training-grid');
   const left = el('div', 'training-left');
   const aside = el('aside', 'feedback');
+  aside.tabIndex = 0;
+  aside.setAttribute('aria-label', '评测结果与发音反馈');
   const reader = el('section', 'panel reader');
   const readerHeading = el('div', 'reader-heading');
   const titleBlock = el('div');
@@ -980,7 +982,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       reports.querySelector('select')?.focus();
     },
   });
-  left.append(recorder.panel, phoneGuide(voiceSelect, playClip));
+  left.append(recorder.panel);
   track({
     dirty: recorder.dirty, busy: recorder.busy,
     close() { acoustic?.close(); stopPlayback(); cancelAnimationFrame(frame); recorder.close(); },

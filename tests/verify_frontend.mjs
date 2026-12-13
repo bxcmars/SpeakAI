@@ -194,6 +194,25 @@ async function browser(label, audioFile, run) {
   }
 }
 
+async function checkPhonemes(page) {
+  assert.equal(await page.evaluate('document.querySelector("#primary-nav a:nth-child(2)").hash'), '#phonemes');
+  await page.click('#primary-nav a[href="#phonemes"]');
+  await page.waitFor('.phone-guide .sound-tile');
+  assert.equal(await page.evaluate('document.querySelectorAll(".sound-tile").length'), 39);
+  assert.equal(await page.evaluate('document.querySelectorAll(".phone-groups .panel:first-child .sound-tile").length'), 15);
+  await page.click('.phone-guide .sound-card button');
+  await until(() => page.evaluate('document.querySelector(".phone-guide audio")?.currentTime > 0'), 'local example');
+  assert.equal(await page.evaluate('document.querySelector(".phone-guide audio").playbackRate'), 0.75);
+  await page.click('.sound-tile');
+  assert.ok(await page.has('.phone-guide audio[hidden]'));
+  await page.evaluate('document.querySelectorAll(".phone-controls select").forEach(s => {s.selectedIndex = 1; s.dispatchEvent(new Event("change"));})');
+  await page.click('.sound-card:nth-child(2) button');
+  await until(() => page.evaluate('document.querySelector(".phone-guide audio").src.includes("british") && document.querySelector(".phone-guide audio").currentTime > 0'), 'British contrast');
+  assert.equal(await page.evaluate('document.querySelector(".phone-guide audio").playbackRate'), 1);
+  await page.click('.wordmark');
+  await page.waitFor('.sample-article');
+}
+
 async function checkFixedRail(page, section) {
   await page.viewport(1280, 420);
   const result = await page.evaluate(`(() => {
@@ -543,6 +562,7 @@ try {
     await page.viewport(1672, 941);
     await page.waitFor('.sample-article');
     await page.screenshot('home-empty');
+    await checkPhonemes(page);
     await page.click('.sample-article');
     assert.equal(await page.evaluate('document.querySelector("#editor textarea").value'), targetText);
     await page.click('#editor .dialog-actions button');
@@ -635,11 +655,7 @@ try {
     assert.equal((await (await fetch(base + '/api/attempts/' + id)).json()).findings[0].user_disputed, true);
     await page.click('.findings .dispute');
     await until(() => page.evaluate('document.querySelector(".findings .dispute").getAttribute("aria-pressed") === "false"'), 'undo recognition feedback');
-    await page.click('.phone-guide summary');
-    assert.equal(await page.evaluate('document.querySelectorAll(".phone-guide option").length'), 39);
-    await page.click('.phone-guide .phone-example button');
-    await until(() => page.evaluate('document.querySelector(".phone-guide audio")?.currentTime > 0'), 'local example');
-    assert.equal(await page.evaluate('document.querySelector(".phone-guide audio").playbackRate'), 0.75);
+    assert.equal(await page.has('.phone-guide'), false);
     await page.click('.findings .slow-compare');
     await until(() => page.evaluate('document.querySelector(".findings audio")?.playbackRate === 0.75 && !document.querySelector(".findings audio").paused'), 'slow demo');
     await until(() => page.evaluate('document.querySelector(".findings audio")?.src.includes("/findings/") && document.querySelector(".findings audio").currentTime > 0'), 'original context');
@@ -734,6 +750,18 @@ try {
     await until(() => page.evaluate('Boolean(document.querySelector(".inline-word[aria-current]"))'), 'word synchronization');
     await page.evaluate('document.querySelector(".report-content audio").pause()');
     await page.screenshot('training');
+    const scroll = await page.evaluate(`(() => {
+      const feedback = document.querySelector('.feedback');
+      const positions = () => [window.scrollY, ...Array.from(document.querySelectorAll('.reader,.recorder'),
+        node => node.getBoundingClientRect().top)];
+      const before = positions();
+      feedback.scrollTop = feedback.scrollHeight;
+      const result = { before, after: positions(), distance: feedback.scrollTop };
+      feedback.scrollTop = 0;
+      return result;
+    })()`);
+    assert.ok(scroll.distance > 0, 'feedback scrolls independently');
+    assert.deepEqual(scroll.after, scroll.before);
     await page.click('#primary-nav a[href="#records"]');
     await page.waitFor('.record-row');
     assert.equal(await page.evaluate('document.querySelectorAll(".record-row").length'), 2);
@@ -861,7 +889,7 @@ try {
     const layouts = [];
     for (const [width, height] of [[1440, 900], [1280, 800], [768, 900], [390, 844]]) {
       await page.viewport(width, height);
-      for (const [section, ready] of [['home', '.resume-practice'], ['library', '.article-card'], ['training', '.reading-text'], ['records', '.record-row']]) {
+      for (const [section, ready] of [['home', '.resume-practice'], ['phonemes', '.sound-tile'], ['library', '.article-card'], ['training', '.reading-text'], ['records', '.record-row']]) {
         if (section === 'home') {
           assert.equal(await page.has('#primary-nav a[href="#home"]'), false);
           await page.click('.wordmark[href="#home"]');
