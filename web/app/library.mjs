@@ -1,4 +1,6 @@
-import { allHistory, deleteArticle, getArticle, listArticles, listDeletedArticles, restoreArticle } from './api.mjs';
+import {
+  allHistory, deleteArticle, getArticle, getFavorites, listArticles, listDeletedArticles, restoreArticle, saveFavorite,
+} from './api.mjs';
 import { formatDate, recentFirst, routeFor } from './model.mjs';
 import { button, el, heading, icon, iconButton, link, select, showError, stat, statusBox } from './ui.mjs';
 
@@ -25,7 +27,7 @@ async function collectArticles() {
 }
 
 export async function showLibrary(root, { openEditor, reload }) {
-  const favorites = readFavorites();
+  let favorites = new Set();
   const layout = el('div', 'shell');
   const rail = el('aside', 'rail');
   const imported = button('导入文章', 'plus', 'button primary');
@@ -105,16 +107,14 @@ export async function showLibrary(root, { openEditor, reload }) {
   function favoriteControl(article) {
     const favorite = iconButton(favorites.has(article.article_id) ? '取消收藏' : '收藏文章', 'star');
     favorite.setAttribute('aria-pressed', String(favorites.has(article.article_id)));
-    favorite.addEventListener('click', () => {
-      const selected = !favorites.delete(article.article_id);
-      if (selected) favorites.add(article.article_id);
-      try { localStorage.setItem(favoriteKey, JSON.stringify([...favorites])); }
+    favorite.addEventListener('click', async () => {
+      const selected = !favorites.has(article.article_id);
+      favorite.disabled = true;
+      try { favorites = new Set(await saveFavorite(article.article_id, selected)); }
       catch {
-        if (selected) favorites.delete(article.article_id);
-        else favorites.add(article.article_id);
-        favorite.title = '浏览器无法保存收藏';
+        favorite.title = '收藏保存失败，请重试';
         return;
-      }
+      } finally { favorite.disabled = false; }
       if (filter === 'saved' && !selected) {
         render();
         filterButtons[2].focus();
@@ -208,7 +208,10 @@ export async function showLibrary(root, { openEditor, reload }) {
   search.addEventListener('input', render);
   ordering.addEventListener('change', render);
   try {
+    const legacy = [...readFavorites()].filter(Number.isSafeInteger);
     articles = await collectArticles();
+    favorites = new Set(await getFavorites(legacy));
+    try { localStorage.removeItem(favoriteKey); } catch {}
     if (root.isConnected) render();
   } catch (error) {
     if (root.isConnected) showError(grid, error, reload);

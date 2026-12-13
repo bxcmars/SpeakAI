@@ -194,6 +194,52 @@ async function browser(label, audioFile, run) {
   }
 }
 
+async function checkFixedRail(page, section) {
+  await page.viewport(1280, 420);
+  const result = await page.evaluate(`(() => {
+    const rail = document.querySelector('.rail');
+    const list = rail.querySelector('.rail-list');
+    const top = node => node.getBoundingClientRect().top;
+    const initial = top(rail);
+    window.scrollTo(0, document.body.scrollHeight);
+    const scrolled = window.scrollY;
+    const after = top(rail);
+    const button = top(rail.querySelector('.primary'));
+    list.scrollTop = list.scrollHeight;
+    const last = list.lastElementChild.getBoundingClientRect();
+    const visible = last.bottom <= list.getBoundingClientRect().bottom + 1;
+    const independent = button === top(rail.querySelector('.primary')) && window.scrollY === scrolled;
+    const moved = list.scrollTop;
+    window.scrollTo(0, 0);
+    list.scrollTop = 0;
+    return { initial, after, scrolled, visible, independent, moved };
+  })()`);
+  assert.ok(result.scrolled > 0, section + ' must have scrollable content');
+  assert.equal(result.initial, 76);
+  // Scroll offsets round to whole pixels at the bottom of a fractional-height grid.
+  assert.equal(Math.round(result.after), result.initial);
+  assert.ok(result.visible && result.independent);
+  if (section === 'training') assert.ok(result.moved > 0);
+}
+
+async function checkRecordWidths(page) {
+  for (const width of [1920, 1440]) {
+    await page.viewport(width, 760);
+    await page.click('#primary-nav a[href="#records"]');
+    await page.waitFor('.record-row');
+    const measure = () => page.evaluate(`(() => {
+      const box = selector => document.querySelector(selector).getBoundingClientRect();
+      return [box('.wordmark').left, box('.page-records .rail').left,
+        box('.records-workspace').left, box('.records-workspace').width];
+    })()`);
+    const before = await measure();
+    await page.click('.page-records .rail a[href="#records?view=compare"]');
+    await page.waitFor('#comparison');
+    const after = await measure();
+    assert.deepEqual(after, before, 'Long and short pages must keep the header, rail and workspace aligned at ' + width);
+  }
+}
+
 async function saveExample(title, body) {
   const response = await fetch(base + '/api/articles', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, body }),
@@ -515,7 +561,7 @@ try {
     await page.click('.dialog-actions button[type=submit]');
     await page.waitFor('.article-card');
     await page.click('.article-card .icon-button');
-    assert.equal(await page.evaluate('document.querySelector(".article-card .icon-button").getAttribute("aria-pressed")'), 'true');
+    await page.waitFor('.article-card .icon-button[aria-pressed="true"]');
     await page.click('.article-card .primary');
     await page.waitFor('.reading-text');
     assert.equal(await page.evaluate('Array.from(document.querySelectorAll(".inline-word")).filter(node => node.tabIndex === 0).length'), 1);
@@ -636,6 +682,9 @@ try {
   execFileSync('python', ['-B', '-c', setFixtureDate, env.SPEAKAI_DB_PATH, secondId]);
   app = await server('restart');
   const checked = await browser('verified', firstFile, async page => {
+    await page.waitFor('.article-card .icon-button[aria-pressed="true"]');
+    await checkRecordWidths(page);
+    await page.click('#primary-nav a[href="#library"]');
     await page.viewport(1672, 941);
     await page.waitFor('.article-card');
     assert.equal(await page.evaluate('document.querySelectorAll(".article-card").length'), 6);
@@ -659,11 +708,27 @@ try {
     await page.click('.record-kinds button:last-child');
     assert.equal(await page.evaluate('document.querySelectorAll(".record-row").length'), 1);
     assert.ok((await page.evaluate('document.querySelector(".record-row a").href')).includes(retried.retryId));
+    const section = async (view, ready) => {
+      await page.click('.page-records .rail a[href="#records?view=' + view + '"]');
+      await page.waitFor(ready);
+      assert.equal(await page.evaluate('document.querySelectorAll(".record-stats,#practice-insights,#word-bank,#comparison").length'), 1);
+      assert.equal(await page.evaluate('document.querySelector(".page-records .rail [aria-current]").hash'), '#records?view=' + view);
+    };
     await page.click('.record-row .record-practice');
+    await page.waitFor('.insight-controls select:last-child');
     assert.equal(await page.evaluate('document.querySelector(".insight-controls select:last-child").value'), first.id);
-    await page.click('.record-kinds button:first-child');
+    await page.click('.page-records .rail a[href="#records"]');
     await page.waitFor('.trend-plot canvas');
     await until(() => page.evaluate('document.querySelector(".trend-plot canvas").width > 300'), 'drawn history trend');
+    assert.equal(await page.has('#practice-insights,#word-bank,#comparison'), false);
+    await page.evaluate('window.scrollTo(0, document.body.scrollHeight)');
+    assert.equal(await page.evaluate('document.querySelector(".page-records .rail").getBoundingClientRect().top'), 76);
+    await page.screenshot('records');
+    await section('practice', '.insight-controls');
+    await page.click('.page-records .rail a[href="#records"]');
+    await page.waitFor('.record-kinds');
+    await page.click('.record-kinds button:last-child');
+    await page.click('.record-row .record-practice');
     await page.waitFor('.insight-chart');
     await page.waitFor('.recommendation-list .finding a');
     assert.match(await page.evaluate('document.querySelector(".recommendation-list").textContent'), /疑似漏读/);
@@ -674,10 +739,33 @@ try {
     await page.evaluate('document.querySelector(".practice-heading").scrollIntoView({block:"center"})');
     await page.screenshot('practice-focus');
     await page.click('.recommendation-list .finding button:last-child');
+    await page.waitFor('.recommendation-list details summary');
     await page.click('.recommendation-list details summary');
     await page.click('.recommendation-list details .finding button:last-child');
-    assert.equal(await page.has('.recommendation-list details'), false);
-    await page.screenshot('records');
+    await until(() => page.evaluate('!document.querySelector(".recommendation-list details")'), 'restore saved task');
+    await section('words', '.bank-row select');
+    await page.evaluate('(() => { const s=document.querySelector(".bank-row select");s.value="mastered";s.dispatchEvent(new Event("change")); })()');
+    await until(() => page.evaluate('document.querySelector("#word-bank [role=status]").textContent.includes("已掌握")'), 'save mastery');
+    await page.waitFor('.bank-tasks summary');
+    await page.click('.bank-row summary');
+    await page.waitFor('.bank-example a');
+    await page.evaluate('document.querySelector("#word-bank").scrollIntoView()');
+    await page.screenshot('personal-words');
+    await page.click('#primary-nav a[href="#library"]');
+    await page.waitFor('.article-card');
+    await page.click('#primary-nav a[href="#records"]');
+    await section('words', '.bank-row select');
+    assert.equal(await page.evaluate('document.querySelector(".bank-row select").value'), 'mastered');
+    await page.click('.bank-tasks summary');
+    await page.click('.bank-tasks button');
+    await page.waitFor('.recommendation-list .focus-task');
+    await page.viewport(390, 844);
+    await section('words', '.bank-row select');
+    await page.click('.bank-row summary');
+    await page.waitFor('.bank-example a');
+    assert.equal(await page.evaluate('document.querySelector("#word-bank").scrollWidth <= document.querySelector("#word-bank").clientWidth'), true);
+    await page.viewport(1672, 941);
+    await section('compare', '.comparison-form');
     assert.equal(await page.evaluate('new Set([...document.querySelectorAll(".comparison-form select")].slice(1).map(select => select.value)).size'), 2);
     await page.click('.comparison-form .primary');
     await page.waitFor('.comparison-metrics audio');
@@ -747,6 +835,10 @@ try {
         await page.waitFor(ready);
         const overflow = await page.evaluate('document.documentElement.scrollWidth > window.innerWidth');
         assert.equal(overflow, false, width + 'px ' + section + ' overflow');
+        if (width === 1280 && section !== 'records') {
+          await checkFixedRail(page, section);
+          await page.viewport(width, height);
+        }
         layouts.push(width + '×' + height + ' ' + section);
         if (width === 390 && section === 'training') await page.screenshot('training-mobile');
       }

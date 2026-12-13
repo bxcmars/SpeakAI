@@ -7,7 +7,7 @@ import logging
 import os
 from pathlib import Path, PureWindowsPath
 from threading import Lock
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, RedirectResponse
@@ -34,6 +34,14 @@ from .storage import ArticleDeleted, ArticleStore
 _DEFAULT_LOCAL_DIR = Path(__file__).resolve().parents[1] / "local"
 _LOGGER = logging.getLogger(__name__)
 _MULTIPART_OVERHEAD = 64 * 1024
+
+
+class Flag(BaseModel):
+    selected: bool
+
+
+class WordState(BaseModel):
+    status: Literal["review", "focus", "mastered"]
 
 
 class ArticleInput(BaseModel):
@@ -233,6 +241,35 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             raise HTTPException(404, "找不到这篇文章或指定的版本。")
         return version
 
+    @api.post("/api/favorites")
+    def favorites(legacy: list[int], store: Store):
+        return store.favorites(legacy)
+
+    @api.put("/api/articles/{article_id}/favorite")
+    def favorite(article_id: int, flag: Flag, store: Store):
+        get_article(article_id, store)
+        return store.favorites(update=(article_id, flag.selected))
+
+    @api.post("/api/review-words")
+    def review_words(store: Store):
+        return store.review_words(_read_report)
+
+    @api.put("/api/review-words/{word}")
+    def set_word(word: str, state: WordState, store: Store):
+        if not store.set_word_status(word, state.status):
+            raise HTTPException(404, "词库中没有这个词。")
+        return state
+
+    @api.put("/api/tasks/{attempt_id}/{segment_id}/{field}")
+    def task_flag(attempt_id: str, segment_id: int, field: Literal["focus", "skipped"], flag: Flag,
+                  store: Store, legacy: bool = False):
+        if not 0 <= segment_id < 2**63:
+            raise HTTPException(404, "无效的任务位置。")
+        marks = store.task_marks(attempt_id, (), (segment_id, field, flag.selected), legacy=legacy)
+        if segment_id not in marks:
+            raise HTTPException(404, "找不到该练习任务。")
+        return marks[segment_id]
+
     @api.get("/api/articles/{article_id}/history")
     def practice_history(article_id: int, store: Store, include_retries: bool = False,
                          before: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None) -> dict:
@@ -262,6 +299,9 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             first = get_attempt(selected["attempt_id"], store)
             retries = [_read_report(item, store, first) for item in store.list_retries(first["attempt_id"])]
             queue = recommended_practice(article, first, retries, limit=None)
+            marks = store.task_marks(first["attempt_id"], [task["segment_id"] for task in queue])
+            for task in queue:
+                task.update(marks[task["segment_id"]])
         return {"version": article["version"], "version_id": article["version_id"],
                 "recommendations": queue, **progress_series(readings, acoustic)}
 

@@ -102,3 +102,13 @@ export function compareReadings(articleId, baselineId, candidateId) {
   const query = new URLSearchParams({ baseline_id: baselineId, candidate_id: candidateId });
   return request(articlePath(articleId) + '/history/compare?' + query);
 }
+
+function save(path, body, method = 'PUT') {
+  return request(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+}
+export const getFavorites = legacy => save('/api/favorites', legacy, 'POST');
+export const saveFavorite = (id, selected) => save(articlePath(id) + '/favorite', { selected });
+export const getReviewWords = () => request('/api/review-words', { method: 'POST' });
+export const saveWord = (word, status) => save('/api/review-words/' + encodeURIComponent(word), { status });
+export const saveTask = (task, field, selected, legacy = false) => save(
+  '/api/tasks/' + encodeURIComponent(task.attempt_id) + '/' + task.segment_id + '/' + field + (legacy ? '?legacy=true' : ''), { selected });

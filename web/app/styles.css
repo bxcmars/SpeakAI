@@ -1,4 +1,6 @@
 :root {
+  /* Keep the centered shell in place as pages load and vertical overflow changes. */
+  scrollbar-gutter: stable;
   color-scheme: light;
   --brand: #6252e8;
   --brand-dark: #5040d0;
@@ -14,6 +16,10 @@
   --radius: 17px;
   --shadow: 0 4px 15px rgb(37 29 82 / 4%);
   --font: Inter, "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+}
+
+@supports not (scrollbar-gutter: stable) {
+  html { overflow-y: scroll; }
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -376,3 +382,47 @@ dialog::backdrop { background: rgb(28 26 48 / 40%); }
 .focus-task .mark-focus { background: var(--brand-soft); color: var(--brand-dark); }
 .focus-task .mark-focus svg { fill: currentColor; }
 .recommendation-list audio { width: 100%; min-width: 0; }
+
+#word-bank { scroll-margin-top: 90px; overflow-wrap: anywhere; }
+#word-bank summary { cursor: pointer; color: var(--brand-dark); padding-block: 8px; }
+#word-bank summary strong { font-size: 17px; margin-right: 12px; }
+#word-bank select, #word-bank input { max-width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 9px; }
+.bank-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-block: 12px; }
+.bank-tag { background: var(--brand-soft); color: var(--brand-dark); border-radius: 8px; padding: 4px 9px; font-size: 14px; }
+.bank-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px; border-top: 1px solid var(--line); padding-block: 8px; }
+.bank-example { border-left: 3px solid var(--brand-soft); padding: 6px 12px; margin-bottom: 10px; }
+.bank-example audio { width: min(100%, 360px); }
+.bank-tasks details { background: var(--page); border-radius: 10px; padding: 4px 12px; margin-bottom: 10px; }
+@media (max-width: 600px) {
+  .bank-row { grid-template-columns: minmax(0, 1fr); }
+  .bank-row select { justify-self: start; }
+}
+
+.rail {
+  position: sticky;
+  top: 76px;
+  align-self: start;
+  height: calc(100dvh - 76px);
+  overflow-y: auto;
+  z-index: 2;
+}
+.page-records .rail-link { flex-shrink: 0; }
+@media (width > 965px) {
+  .rail > .primary { flex-shrink: 0; }
+  .rail-list {
+    min-height: 60px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-gutter: stable;
+    overscroll-behavior-y: contain;
+  }
+}
+@media (max-width: 965px) {
+  .rail { height: auto; }
+  .page-library .rail, .page-training .rail { position: static; overflow: visible; z-index: auto; }
+  .page-records .rail { justify-content: space-evenly; }
+}
+@media (max-width: 540px) {
+  .page-records .rail { top: 62px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .page-records .rail-link { justify-content: center; }
+}
