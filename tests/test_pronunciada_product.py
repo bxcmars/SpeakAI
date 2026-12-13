@@ -27,6 +27,29 @@ def _receipt(**extra):
 
 
 class ProductAssessmentTests(unittest.TestCase):
+    def test_single_sentence_first_read_keeps_its_identity_and_short_gates(self):
+        words = TEXT.rstrip(".").split()
+        first = _attempt(**_report(words, TEXT))
+        first.pop("start_offset")
+        first.pop("end_offset")
+        provider = Mock()
+        provider.score.return_value = {"model_load_seconds": 0, "probes": [
+            {"raw": _native(words), "audio": {"rms_dbfs": -24}}]}
+        receipt = _receipt(scope="article", policy=POLICY) | evaluate(provider, None, TEXT, first)
+        result = public_assessment(first, TEXT, receipt)
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["scope"], "short_sentence")
+        self.assertEqual(result["origin"], "single_sentence_article")
+        self.assertEqual(result["dimensions"]["pronunciation_accuracy"]["tier"], "reference")
+        self.assertEqual(first["scope"], "article")
+        self.assertNotIn("start_offset", first)
+        for invalid in [dict(first, duration_seconds=16), dict(first, findings=[{"kind": "alignment_review"}]),
+                        dict(first, version_id=4), dict(first, first_attempt_id="wrong")]:
+            self.assertNotEqual(public_assessment(invalid, TEXT, receipt)["status"], "ready")
+        for text in (TEXT + " Also.", "Hi.", TEXT + " " + TEXT):
+            self.assertNotEqual(public_assessment(first, text, receipt)["status"], "ready")
+        self.assertNotEqual(public_assessment(first, TEXT, _receipt(scope="article"))["status"], "ready")
+
     def test_preview_checks_scope_and_explicit_axis_policy(self):
         result = public_assessment(_attempt(), TEXT, _receipt())
         self.assertEqual(result["status"], "ready")

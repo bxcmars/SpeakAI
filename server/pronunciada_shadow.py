@@ -447,8 +447,8 @@ def verify_receipt(receipt, body, report):
 
 
 class ShadowQueue:
-    def __init__(self, local: Path, cache: Path):
-        self.directory = local / "reports" / "pronunciada" / "shadow"
+    def __init__(self, local: Path, cache: Path, *, manual=False):
+        self.directory = local / "reports" / "pronunciada" / ("practice" if manual else "shadow")
         self.provider = PronunciadaProvider(cache)
         self._runner = ThreadPoolExecutor(max_workers=1, thread_name_prefix="speakai-pronunciada")
         self._slots = BoundedSemaphore(6)

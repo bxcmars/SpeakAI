@@ -1,5 +1,22 @@
 # 本机服务
 
+## Windows 本机离线包
+
+1. 在本机 PowerShell 运行 `Get-FileHash -Algorithm SHA256 .\SpeakAI-Windows-x64.zip`，与随包提供的 `.zip.sha256` 对照。校验一致后，把整个压缩包解压到有写入权限的短路径。避免覆盖旧目录，练习数据保存在解压目录的 `local` 下。
+2. 双击 `Check.cmd`。先校验运行时和模型文件，再用临时数据库及合成短句检查示范、转写、首读重读关联、音素证据和 Pronunciada 离线推理。末行应有 `PASS`。若提示文件缺失或 SHA-256 不符，请从已校验的原包重新解压。自检不会将合成录音写入学习记录，也不能替代真人麦克风验收。
+3. 双击 `Start.cmd` 打开本机训练页。如浏览器没有自动打开，请访问 `http://127.0.0.1:8765/app/`。关闭服务窗口即可停止。端口占用时可在解压目录运行 `.\runtime\python.exe -B -s -m scripts.windows_app --port 8766`。
+4. 用 Edge 允许麦克风，保存一篇单句文章，听示范、首读并按需获取学习参考，再重读同一句。确认记录可重新打开，播放时能听到两次原声。没有参考分时查看页面说明。
+
+### 在开发机离线构建
+
+在 Windows x64 的 SpeakAI Conda 环境中使用 Python 3.12。模型清单见 `scripts/windows-models.json`。提前按 `scripts/windows-requirements.txt` 准备匹配哈希的 Windows 轮包，并把 `scripts/windows-reference.txt` 中两份原始轮包放在 `local/models/pronunciada/downloads`。下列命令只从本机取文件。
+
+```powershell
+python -B -m scripts.build_windows --wheels local/cache/E034/windows-wheels
+```
+
+检查 `local/dist` 中的 ZIP 和 SHA-256。包内有 Python 运行时、应用、固定模型及词典，排除个人文章、录音、数据库、实验目录和开发机校准文件。仅限本机开发验收，勿上传到 PR 或公开分发。对外分发前需另行审查运行时、权重和词典的再分发许可。内部清单用于排查传输损坏，不能证明发布者身份。
+
 ## Windows 本机启动
 
 在项目根目录的 PowerShell 中使用已准备好的 `SpeakAI` 环境。
@@ -100,7 +117,9 @@ $env:SPEAKAI_PRONUNCIADA_SHADOW = '1'
 
 如果服务使用了另一个 `SPEAKAI_LOCAL_DIR`，可把 `SPEAKAI_PRONUNCIADA_CACHE` 设到已有模型缓存的绝对路径。录音保存后，在该服务数据目录的 `reports/pronunciada/shadow/<录音ID>.json` 检查回执。`queued` 表示已排队，服务重启会重新读取本数据库中仍排队的记录。`complete` 表示已生成模型结果，`scoring` 还会列出单次录音的可用性和原因。`skipped` 或 `failed` 提供跳过或失败原因。通过质量检查的数值仍是影子结果。正式报告与学习记录使用现有评分和回退。
 
-若要在网页核对学习参考，启动前使用以下设置。它也会启动本机影子任务。启动后在「朗读训练」保存录音或完整句重读，打开对应报告的「发音分析」。正常返回时显示一个范围明确的发音准确度。证据不足时显示原因，可继续使用现有转写、停顿、回听和重练。该选项默认关闭。
+默认在「朗读训练 → 发音分析」点击「获取学习参考」才分析当前录音。单句文章的首次朗读可以使用完整短句参考，首读身份和重读关联保持不变。按需回执保存在 `reports/pronunciada/practice`。点开可回听音素下的跟练入口，可听目标词示范并重读整句。「学习记录 → 专项训练」可直接核听有疑问的句段，在当前浏览器跳过或恢复建议。时间有疑问的词只提示核听。
+
+设为 `SPEAKAI_PRONUNCIADA_REFERENCE=0` 可关闭学习参考。仅开启影子模式时，网页不会显示影子回执。开发者如需沿用提交录音后自动评测的模式，可使用以下设置。
 
 ```powershell
 $env:SPEAKAI_PRONUNCIADA_REFERENCE = '1'

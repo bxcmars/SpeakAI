@@ -1,4 +1,5 @@
 import { demoUrl, getArticle, getAttempt, getDemoTrack, getRetries, listArticles, wordDemoUrl } from './api.mjs';
+import { practiceCue, retrySummary } from './practice.mjs';
 import { acousticPanel } from './acoustic.mjs';
 import { countReadingTokens, findRetrySegment, formatDate, readingParts, routeFor } from './model.mjs';
 import { clockText, makeRecorder } from './recorder.mjs';
@@ -173,8 +174,10 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   let reportPlayer;
   let acoustic;
   let retryChoice;
+  let clipQueue = [];
 
   function stopPlayback(except) {
+    if (except !== clip) clipQueue = [];
     for (const audio of workspace.querySelectorAll('audio')) {
       if (audio !== except) audio.pause();
     }
@@ -233,9 +236,10 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     activeWord?.setAttribute('aria-current', 'true');
   }
 
-  async function playClip(url, label, word, host = evidence) {
+  async function playClip(url, label, word, host = evidence, remaining = []) {
     if (!url || recorder?.capturing()) return;
     stopPlayback(clip);
+    clipQueue = remaining;
     if (clip.parentElement !== host) host.append(clipStatus, clip);
     clip.setAttribute('aria-label', label);
     clip.hidden = false;
@@ -245,7 +249,10 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       await clip.play();
       highlightWord(word);
     } catch (error) {
-      if (error.name !== 'AbortError') clipStatus.textContent = '无法播放这段原声，请重试。';
+      if (error.name !== 'AbortError') {
+        clipQueue = [];
+        clipStatus.textContent = '无法播放这段音频，请重试。';
+      }
     }
   }
 
@@ -512,7 +519,11 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       syncDemo();
     }
   });
-  clip.addEventListener('ended', () => highlightWord(null));
+  clip.addEventListener('ended', () => {
+    highlightWord(null);
+    const next = clipQueue.shift();
+    if (next && clip.isConnected) playClip(next.url, next.label, undefined, evidence, clipQueue);
+  });
   clip.addEventListener('pause', () => highlightWord(null));
 
   function syncReportPlayer(player) {
@@ -533,6 +544,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     const locked = busy || recorder?.dirty();
     add.disabled = Boolean(locked);
     for (const action of actions) action.disabled = Boolean(locked);
+    for (const action of workspace.querySelectorAll('.practice-retry')) action.disabled = Boolean(locked);
     leaveRetry.disabled = Boolean(locked);
     leaveRetry.hidden = !retryTarget;
     targetBar.hidden = !retryTarget;
@@ -578,12 +590,44 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     return row;
   }
 
+  function demoAction(row, part, label, host = evidence) {
+    if (!part || article.deleted) return;
+    const listen = button(label, 'volume', 'button secondary slim');
+    listen.addEventListener('click', () => {
+      const url = part.kind === 'word' ? wordDemoUrl : demoUrl;
+      playClip(url(article, part, voiceSelect.value), label + ' · ' + part.text, undefined, host);
+    });
+    row.append(listen);
+  }
+
+  function coach(item, phone) {
+    const word = demoWords.find(w => w.start === phone.start_offset && w.end === phone.end_offset);
+    if (!word || !phone.audio_url) return;
+    const cue = practiceCue(phone.expected_phone);
+    const tip = el('details', 'practice-cue');
+    tip.append(el('summary', '', '跟练 ' + word.text));
+    if (cue) tip.append(el('p', '', cue));
+    tip.append(el('p', 'muted', '先听示范，再回听原声。声学候选只供核对，不能据此判定错音。'));
+    demoAction(tip, word, '听单词示范', acoustic.section);
+    const sentence = sentences.find(s => s.start <= word.start && word.end <= s.end);
+    if (sentence && !article.deleted) {
+      const jump = button('重读整句', 'reset', 'button secondary slim practice-retry');
+      jump.disabled = Boolean(recorder.busy() || recorder.dirty());
+      jump.addEventListener('click', () => {
+        if (!recorder.busy() && !recorder.dirty()) setTarget(sentence);
+      });
+      tip.append(jump);
+    }
+    item.append(tip);
+  }
+
   function renderReport() {
     evidence.append(clipStatus, clip);
     acoustic?.close();
     acoustic?.section.remove();
     acoustic = null;
     reportPlayer?.pause();
+    clipQueue = [];
     clip.pause();
     clip.hidden = true;
     clip.removeAttribute('src');
@@ -687,8 +731,10 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
         : time || (finding.audio_url ? '回听对应原声。' : '没有可定位的原声片段。');
       const detail = finding.kind === 'alignment_review'
         ? '转写含该词，但词时间内缺少对应音素。请核对相邻原声。' + description : description;
-      findings.append(evidenceRow(label + ' · ' + wording, detail, finding.audio_url,
-        segment && !article.deleted ? () => setTarget(segment) : null));
+      const row = evidenceRow(label + ' · ' + wording, detail, finding.audio_url,
+        segment && !article.deleted ? () => setTarget(segment) : null);
+      demoAction(row, segment, '听句段示范');
+      findings.append(row);
     }
 
     const analysis = activeReport.pause_analysis;
@@ -700,13 +746,28 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     if (analysis?.status === 'unavailable') findings.append(el('p', 'muted', '本次停顿分析暂不可用。'));
     if (analysis?.status === 'no_reliable_speech') findings.append(el('p', 'muted', '可用于停顿分析的语音不足。'));
     if (analysis?.status === 'measured' && !analysis.pauses.length) findings.append(el('p', 'muted', '未检出符合报告条件的内部停顿。'));
-    for (const comparison of activeReport.comparison ?? []) {
+    const summary = retrySummary(first, activeReport);
+    if (summary) reports.append(el('p', 'retry-summary', summary));
+    for (const comparison of summary ? activeReport.comparison : []) {
       const word = comparison.expected;
       const status = retryLabels[comparison.retry_status] ?? '待复核';
       findings.append(evidenceRow('首读 · ' + word, findingLabels[comparison.first_status], comparison.first_context_audio_url));
-      findings.append(evidenceRow('重读 · ' + word, status, comparison.retry_context_audio_url));
+      const row = evidenceRow('重读 · ' + word, status, comparison.retry_context_audio_url);
+      const target = demoWords.find(w => w.start === comparison.start_offset && w.text === word);
+      demoAction(row, target, '听单词示范');
+      if (target && comparison.first_context_audio_url && comparison.retry_context_audio_url && !article.deleted) {
+        const compare = button('连听首读、示范和重读', 'play', 'button secondary slim compare-clips');
+        compare.addEventListener('click', () => playClip(comparison.first_context_audio_url,
+          '1 / 3 · 首读上下文 · ' + word, undefined, evidence, [
+            { url: wordDemoUrl(article, target, voiceSelect.value), label: '2 / 3 · 单词示范 · ' + word },
+            { url: comparison.retry_context_audio_url, label: '3 / 3 · 重读上下文 · ' + word },
+          ]));
+        row.append(compare);
+      }
+      findings.append(row);
     }
-    acoustic = acousticPanel(activeReport, (url, label) => playClip(url, label, undefined, acoustic.section));
+    acoustic = acousticPanel(activeReport, (url, label) => playClip(url, label, undefined, acoustic.section),
+      { singleSentence: sentences.length === 1, coach });
     aside.append(acoustic.section);
     paintText();
   }
