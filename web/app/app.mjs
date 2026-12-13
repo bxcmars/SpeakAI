@@ -1,3 +1,4 @@
+import { showPhonemes } from './coach.mjs';
 import { showHome } from './home.mjs';
 import { editArticle } from './editor.mjs';
 import { showLibrary } from './library.mjs';
@@ -50,7 +51,7 @@ async function render(focus = false) {
     if (link.hash === '#' + route.page) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
-  document.title = { home: '学习首页', library: '文章库', records: '学习记录', training: '朗读训练' }[route.page] + ' · SpeakAI';
+  document.title = { home: '学习首页', phonemes: '音素示范', library: '文章库', records: '学习记录', training: '朗读训练' }[route.page] + ' · SpeakAI';
   const root = el('div', 'page page-' + route.page);
   content.replaceChildren(root);
   if (focus) content.focus();
@@ -63,7 +64,7 @@ async function render(focus = false) {
       history.replaceState({ speakaiEntry: entryIndex }, '', hash);
     },
   };
-  const page = { home: showHome, library: showLibrary, records: showRecords, training: showTraining }[route.page];
+  const page = { home: showHome, phonemes: showPhonemes, library: showLibrary, records: showRecords, training: showTraining }[route.page];
   try { await page(root, options); }
   catch (error) { if (root.isConnected) showError(root, error, render); }
 }

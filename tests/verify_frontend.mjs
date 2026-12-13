@@ -194,6 +194,48 @@ async function browser(label, audioFile, run) {
   }
 }
 
+async function checkPhoneLayout(page, width) {
+  const result = await page.evaluate(`(() => {
+    const list = document.querySelector('.phone-groups');
+    const compare = document.querySelector('.phone-comparison');
+    const last = list.querySelector('.panel:last-child .sound-tile:last-child');
+    const top = compare.getBoundingClientRect().top;
+    const listTop = list.getBoundingClientRect().top;
+    const player = compare.querySelector('audio');
+    player.hidden = false;
+    const stable = listTop === list.getBoundingClientRect().top;
+    player.hidden = true;
+    list.scrollTop = list.scrollHeight;
+    last.click();
+    return {
+      fixed: stable && document.documentElement.scrollHeight <= innerHeight && top === compare.getBoundingClientRect().top,
+      visible: last.getBoundingClientRect().bottom <= innerHeight && list.clientHeight > 0 && compare.clientHeight > 0,
+      overflow: list.scrollHeight - list.clientHeight,
+    };
+  })()`);
+  assert.ok(result.fixed && result.visible, width + 'px ' + JSON.stringify(result));
+  if (width >= 1280) assert.equal(result.overflow, 0);
+}
+
+async function checkPhonemes(page) {
+  assert.equal(await page.evaluate('document.querySelector("#primary-nav a:nth-child(2)").hash'), '#phonemes');
+  await page.click('#primary-nav a[href="#phonemes"]');
+  await page.waitFor('.phone-guide .sound-tile');
+  assert.equal(await page.evaluate('document.querySelectorAll(".sound-tile").length'), 39);
+  assert.equal(await page.evaluate('document.querySelectorAll(".phone-groups .panel:first-child .sound-tile").length'), 15);
+  await page.click('.phone-guide .sound-card button');
+  await until(() => page.evaluate('document.querySelector(".phone-guide audio")?.currentTime > 0'), 'local example');
+  assert.equal(await page.evaluate('document.querySelector(".phone-guide audio").playbackRate'), 0.75);
+  await page.click('.sound-tile');
+  assert.ok(await page.has('.phone-guide audio[hidden]'));
+  await page.evaluate('document.querySelectorAll(".phone-controls select").forEach(s => {s.selectedIndex = 1; s.dispatchEvent(new Event("change"));})');
+  await page.click('.sound-card:nth-child(2) button');
+  await until(() => page.evaluate('document.querySelector(".phone-guide audio").src.includes("british") && document.querySelector(".phone-guide audio").currentTime > 0'), 'British contrast');
+  assert.equal(await page.evaluate('document.querySelector(".phone-guide audio").playbackRate'), 1);
+  await page.click('.wordmark');
+  await page.waitFor('.sample-article');
+}
+
 async function checkFixedRail(page, section) {
   await page.viewport(1280, 420);
   const result = await page.evaluate(`(() => {
@@ -543,6 +585,7 @@ try {
     await page.viewport(1672, 941);
     await page.waitFor('.sample-article');
     await page.screenshot('home-empty');
+    await checkPhonemes(page);
     await page.click('.sample-article');
     assert.equal(await page.evaluate('document.querySelector("#editor textarea").value'), targetText);
     await page.click('#editor .dialog-actions button');
@@ -580,7 +623,11 @@ try {
     await page.click('.mode-switch button:last-child');
     assert.equal(await page.has('.reading-text button'), false);
     await page.click('.mode-switch button:first-child');
-    await page.evaluate('(() => {const scope=document.querySelector(".demo-picker select");scope.value="sentence";scope.dispatchEvent(new Event("change"));})()');
+    await page.click('.demo-scope[value="sentence"]');
+    assert.ok(await page.has('.demo-prev:disabled'));
+    await page.click('.demo-next');
+    assert.equal(await page.evaluate('document.querySelector(".demo-targets select:not([hidden])").selectedIndex'), 1);
+    await page.click('.demo-prev');
     await page.click('.demo-row .circle-button');
     await until(() => page.evaluate('document.querySelector(".demo-area audio").currentTime > 0'), 'demo playback');
     const currentDemoWord = 'globalThis.CSS.highlights.get("speakai-demo-word")?.values().next().value?.toString() ?? ""';
@@ -635,11 +682,7 @@ try {
     assert.equal((await (await fetch(base + '/api/attempts/' + id)).json()).findings[0].user_disputed, true);
     await page.click('.findings .dispute');
     await until(() => page.evaluate('document.querySelector(".findings .dispute").getAttribute("aria-pressed") === "false"'), 'undo recognition feedback');
-    await page.click('.phone-guide summary');
-    assert.equal(await page.evaluate('document.querySelectorAll(".phone-guide option").length'), 39);
-    await page.click('.phone-guide .phone-example button');
-    await until(() => page.evaluate('document.querySelector(".phone-guide audio")?.currentTime > 0'), 'local example');
-    assert.equal(await page.evaluate('document.querySelector(".phone-guide audio").playbackRate'), 0.75);
+    assert.equal(await page.has('.phone-guide'), false);
     await page.click('.findings .slow-compare');
     await until(() => page.evaluate('document.querySelector(".findings audio")?.playbackRate === 0.75 && !document.querySelector(".findings audio").paused'), 'slow demo');
     await until(() => page.evaluate('document.querySelector(".findings audio")?.src.includes("/findings/") && document.querySelector(".findings audio").currentTime > 0'), 'original context');
@@ -734,6 +777,18 @@ try {
     await until(() => page.evaluate('Boolean(document.querySelector(".inline-word[aria-current]"))'), 'word synchronization');
     await page.evaluate('document.querySelector(".report-content audio").pause()');
     await page.screenshot('training');
+    const scroll = await page.evaluate(`(() => {
+      const feedback = document.querySelector('.feedback');
+      const positions = () => [window.scrollY, ...Array.from(document.querySelectorAll('.reader,.recorder'),
+        node => node.getBoundingClientRect().top)];
+      const before = positions();
+      feedback.scrollTop = feedback.scrollHeight;
+      const result = { before, after: positions(), distance: feedback.scrollTop };
+      feedback.scrollTop = 0;
+      return result;
+    })()`);
+    assert.ok(scroll.distance > 0, 'feedback scrolls independently');
+    assert.deepEqual(scroll.after, scroll.before);
     await page.click('#primary-nav a[href="#records"]');
     await page.waitFor('.record-row');
     assert.equal(await page.evaluate('document.querySelectorAll(".record-row").length'), 2);
@@ -828,7 +883,7 @@ try {
     await until(() => page.evaluate('document.querySelectorAll(".article-card").length === 6'), 'restored article returns to active library');
 
     await page.evaluate('location.hash = ' + JSON.stringify('#training?article=' + continuous.article_id));
-    await page.waitFor('.demo-area select[aria-label="示范范围"]');
+    await page.waitFor('.demo-area .demo-scope');
     async function selectDemo(label, value) {
       await page.evaluate('(() => { const field = document.querySelector(' + JSON.stringify('select[aria-label="' + label + '"]')
         + '); field.value = ' + JSON.stringify(String(value)) + '; field.dispatchEvent(new Event("change")); })()');
@@ -839,19 +894,20 @@ try {
       + '.src.includes("/sentences/' + id + '/demo?") && ' + demo + '.src.includes("voice=british")';
     const queue = 'document.querySelector(\'select[aria-label="示范播放句段"]\')';
     await selectDemo('示范口音', 'british');
-    await selectDemo('示范范围', 'paragraph');
+    await page.click('.demo-scope[value="paragraph"]');
     assert.equal(await page.evaluate(queue + '.options.length'), 2);
     assert.match(await page.evaluate(queue + '.options[0].textContent'), /After class, I read aloud/);
     await page.click('.demo-row .circle-button');
     await until(() => page.evaluate(playingSentence(sentences[0].id)), 'British demo of full sentence');
     await until(() => page.evaluate(playingSentence(sentences[1].id)), 'automatic paragraph continuation');
     await until(() => page.evaluate(demo + '.ended'), 'end of selected paragraph');
-    await selectDemo('示范范围', 'article');
+    await page.click('.demo-scope[value="article"]');
     assert.equal(await page.evaluate(queue + '.options.length'), 3);
-    await selectDemo('示范播放句段', sentences[1].id);
+    await page.click('.demo-next');
+    assert.equal(await page.evaluate(queue + '.selectedIndex'), 1);
     await page.click('.demo-row .circle-button');
     await until(() => page.evaluate(playingSentence(sentences[2].id)), 'automatic continuation to the next paragraph');
-    await selectDemo('示范范围', 'word');
+    await page.click('.demo-scope[value="word"]');
     const word = continuous.segments.find(segment => segment.kind === 'word' && segment.text === 'class');
     await selectDemo('示范单词', word.id);
     await page.click('.demo-row .circle-button');
@@ -861,7 +917,7 @@ try {
     const layouts = [];
     for (const [width, height] of [[1440, 900], [1280, 800], [768, 900], [390, 844]]) {
       await page.viewport(width, height);
-      for (const [section, ready] of [['home', '.resume-practice'], ['library', '.article-card'], ['training', '.reading-text'], ['records', '.record-row']]) {
+      for (const [section, ready] of [['home', '.resume-practice'], ['phonemes', '.sound-tile'], ['library', '.article-card'], ['training', '.reading-text'], ['records', '.record-row']]) {
         if (section === 'home') {
           assert.equal(await page.has('#primary-nav a[href="#home"]'), false);
           await page.click('.wordmark[href="#home"]');
@@ -870,6 +926,7 @@ try {
           await page.click('#primary-nav a[href="#' + section + '"]');
         }
         await page.waitFor(ready);
+        if (section === 'phonemes') await checkPhoneLayout(page, width);
         const overflow = await page.evaluate('document.documentElement.scrollWidth > window.innerWidth');
         assert.equal(overflow, false, width + 'px ' + section + ' overflow');
         if (width === 1280 && ['library', 'training'].includes(section)) {

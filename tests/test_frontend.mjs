@@ -118,6 +118,7 @@ test('empty and archived activities never lead to a deleted recording task', () 
   assert.equal(data.first, undefined);
   assert.equal(data.week.days, 1);
   assert.equal(parseRoute('#home').page, 'home');
+  assert.equal(parseRoute('#phonemes').page, 'phonemes');
   assert.equal(parseRoute('#training?article=1&action=record').action, 'record');
 });
 

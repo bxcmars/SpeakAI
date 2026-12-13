@@ -6,7 +6,7 @@ export function parseRoute(hash) {
     return value != null && /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : null;
   };
   return {
-    page: ['home', 'library', 'records'].includes(section) ? section : 'training',
+    page: ['home', 'phonemes', 'library', 'records'].includes(section) ? section : 'training',
     ...(section === 'records' ? { view: params.get('view') } : {}),
     ...(section === 'training' && params.has('action') ? { action: params.get('action') } : {}),
     article: params.get('article'),

@@ -1,5 +1,5 @@
 import { demoUrl, getArticle, getAttempt, getDemoTrack, getRetries, listArticles, wordDemoUrl } from './api.mjs';
-import { addLesson, phoneGuide, reviewControl } from './coach.mjs';
+import { addLesson, reviewControl } from './coach.mjs';
 import { listeningRanges, retrySummary } from './practice.mjs';
 import { acousticPanel } from './acoustic.mjs';
 import { countReadingTokens, findRetrySegment, formatDate, readingParts, routeFor } from './model.mjs';
@@ -102,6 +102,8 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   const workspace = el('div', 'training-grid');
   const left = el('div', 'training-left');
   const aside = el('aside', 'feedback');
+  aside.tabIndex = 0;
+  aside.setAttribute('aria-label', '评测结果与发音反馈');
   const reader = el('section', 'panel reader');
   const readerHeading = el('div', 'reader-heading');
   const titleBlock = el('div');
@@ -140,18 +142,60 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   const speed = select('示范播放速度', [['0.75', '0.75×'], ['1', '1.0×'], ['1.25', '1.25×'], ['1.5', '1.5×']]);
   speed.value = '1';
   const demoPicker = el('div', 'demo-picker');
-  const scopeSelect = select('示范范围', [['sentence', '句段'], ['paragraph', '段落'], ['article', '全文'], ['word', '单词']]);
+  let scope = 'sentence';
+  const scopes = el('div', 'demo-scopes');
+  scopes.setAttribute('role', 'group');
+  scopes.setAttribute('aria-label', '示范范围');
+  for (const [key, label] of [['word', '单词'], ['sentence', '句段'], ['paragraph', '段落'], ['article', '全文']]) {
+    const choice = button(label, null, 'demo-scope');
+    choice.value = key;
+    choice.onclick = () => {
+      if (scope === key) return;
+      scope = key;
+      changeDemo();
+    };
+    scopes.append(choice);
+  }
   const voiceSelect = select('示范口音', [['american', '美式英语'], ['british', '英式英语']]);
-  demoPicker.append(el('span', '', '示范读音'), scopeSelect, voiceSelect);
-  const demoTargets = el('div', 'demo-picker');
-  const segmentChoices = (segments, unit) => segments.map((segment, index) => [
-    segment.id, (unit ? '第 ' + (index + 1) + ' ' + unit + ' · ' : (index + 1) + '. ') + segment.text,
+  const caption = el('span', 'demo-caption', '示范读音');
+  caption.prepend(icon('headphones'));
+  demoPicker.append(caption, scopes, voiceSelect);
+  const demoTargets = el('div', 'demo-picker demo-targets');
+  const previous = iconButton('上一项', 'chevron', 'icon-button demo-prev');
+  const next = iconButton('下一项', 'chevron', 'icon-button demo-next');
+  const segmentChoices = segments => segments.map((segment, index) => [
+    segment.id, (index + 1) + '. ' + segment.text,
   ]);
   const sentenceSelect = select('示范句段', segmentChoices(article.retry_segments));
-  const paragraphSelect = select('示范段落', segmentChoices(paragraphs, '段'));
+  const paragraphSelect = select('示范段落', paragraphs.map((part, i) => [part.id, '第 ' + (i + 1) + ' 段']));
   const wordSelect = select('示范单词', segmentChoices(demoWords));
   const queueSelect = select('示范播放句段', []);
-  demoTargets.append(sentenceSelect, paragraphSelect, wordSelect, queueSelect);
+  demoTargets.append(previous, paragraphSelect, sentenceSelect, wordSelect, queueSelect, next);
+  function stepTarget(offset) {
+    const control = currentTarget();
+    if (!control || control.disabled) return;
+    const index = control.selectedIndex + offset;
+    if (index < 0 || index >= control.options.length) return;
+    const resume = demoPlaying;
+    control.selectedIndex = index;
+    control.dispatchEvent(new Event('change'));
+    if (resume && control !== queueSelect) startDemo();
+  }
+  function currentTarget() {
+    return [queueSelect, sentenceSelect, wordSelect, paragraphSelect].find(control => !control.hidden);
+  }
+  function syncSteps() {
+    const control = currentTarget();
+    previous.disabled = !control || control.disabled || control.selectedIndex <= 0;
+    next.disabled = !control || control.disabled || control.selectedIndex >= control.options.length - 1;
+    const unit = control === wordSelect ? '个单词' : control === paragraphSelect ? '段' : '句';
+    for (const [step, direction] of [[previous, '上一'], [next, '下一']]) {
+      step.title = direction + unit;
+      step.setAttribute('aria-label', step.title);
+    }
+  }
+  previous.onclick = () => stepTarget(-1);
+  next.onclick = () => stepTarget(1);
   demoRow.append(demoButton, demoClock, scrubber, speed);
   const demoMessage = el('p', 'inline-message');
   demoMessage.setAttribute('role', 'status');
@@ -329,7 +373,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
             node.setAttribute('aria-label', '听单词示范 ' + part.text);
             node.addEventListener('click', () => {
               if (recorder.capturing()) return;
-              scopeSelect.value = 'word';
+              scope = 'word';
               wordSelect.value = String(demo.id);
               changeDemo();
               startDemo();
@@ -584,6 +628,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     resetDemoTrack();
     demoIndex = index;
     queueSelect.value = String(demoQueue[index].id);
+    syncSteps();
     if (resume) startDemo(!automatic, preloaded);
   }
 
@@ -592,9 +637,11 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     const demoSegment = retryTarget ?? selectedSegment;
     const completeSentence = retryTarget?.kind === 'sentence';
     resetDemoTrack();
-    scopeSelect.options[0].textContent = completeSentence ? '完整句' : '句段';
-    if (retryTarget) scopeSelect.value = 'sentence';
-    const scope = scopeSelect.value;
+    if (retryTarget) scope = 'sentence';
+    for (const choice of scopes.children) {
+      choice.setAttribute('aria-pressed', String(choice.value === scope));
+      if (choice.value === 'sentence') choice.firstChild.textContent = completeSentence ? '完整句' : '句段';
+    }
     const paragraph = paragraphs.find(item => item.id === Number(paragraphSelect.value));
     const word = demoWords.find(item => item.id === Number(wordSelect.value));
     if (scope === 'article') demoQueue = sentences;
@@ -616,7 +663,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
         queueSelect.append(option);
       }
     }
-    demoTargets.hidden = [sentenceSelect, paragraphSelect, wordSelect, queueSelect].every(control => control.hidden);
+    demoTargets.hidden = !currentTarget();
     syncDemo();
     updateActions();
   }
@@ -640,7 +687,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   demoButton.addEventListener('click', toggleDemo);
   speed.addEventListener('change', () => { demoAudio.playbackRate = Number(speed.value); });
   scrubber.addEventListener('input', () => { demoAudio.currentTime = Number(scrubber.value); });
-  for (const control of [scopeSelect, voiceSelect, paragraphSelect, wordSelect]) {
+  for (const control of [voiceSelect, paragraphSelect, wordSelect]) {
     control.addEventListener('change', () => changeDemo());
   }
   sentenceSelect.addEventListener('change', () => {
@@ -703,9 +750,11 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     if (wordButtons.length && wordButtons[0].disabled !== capturing) {
       for (const word of wordButtons) word.disabled = capturing;
     }
-    scopeSelect.disabled = sentenceSelect.disabled = capturing || Boolean(retryTarget);
+    sentenceSelect.disabled = capturing || Boolean(retryTarget);
+    for (const choice of scopes.children) choice.disabled = sentenceSelect.disabled;
     voiceSelect.disabled = paragraphSelect.disabled = wordSelect.disabled = queueSelect.disabled = speed.disabled = capturing;
     demoButton.disabled = capturing || !demoQueue.length;
+    syncSteps();
     follow.disabled = independent.disabled = Boolean(recorder?.capturing());
   }
 
@@ -980,7 +1029,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       reports.querySelector('select')?.focus();
     },
   });
-  left.append(recorder.panel, phoneGuide(voiceSelect, playClip));
+  left.append(recorder.panel);
   track({
     dirty: recorder.dirty, busy: recorder.busy,
     close() { acoustic?.close(); stopPlayback(); cancelAnimationFrame(frame); recorder.close(); },
