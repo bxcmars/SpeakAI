@@ -426,3 +426,67 @@ dialog::backdrop { background: rgb(28 26 48 / 40%); }
   .page-records .rail { top: 62px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .page-records .rail-link { justify-content: center; }
 }
+
+/* Learning home */
+.home-page { max-width: 1360px; margin: auto; padding: 30px 32px 48px; }
+.home-page .workspace-heading { margin-bottom: 21px; }
+.home-layout { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(340px, 1fr); align-items: start; gap: 20px; }
+.home-main { display: grid; min-width: 0; gap: 18px; }
+.home-layout > .panel, .home-main > .panel { padding: 22px 24px; }
+.home-page .muted { font-size: 14px; }
+.today-plan { background: linear-gradient(125deg, #f1eeff, white 70%); border-color: #e2defa; }
+.task-count { margin-left: auto; font-size: 13px; color: var(--brand-dark); background: var(--brand-soft); border-radius: 20px; padding: 6px 12px; }
+.daily-step, .resume-row, .quick-actions, .month-switch { display: flex; align-items: center; gap: 12px; }
+.daily-step, .resume-row, .home-main .stats { margin-top: 18px; }
+.daily-step > div, .resume-row > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.daily-step p, .resume-row p { margin-top: 3px; }
+.step-number { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--brand-soft); color: var(--brand-dark); font-weight: 700; }
+.done .step-number { color: var(--green); background: #dcf6e9; }
+.step-number svg { width: 18px; height: 18px; }
+.quick-actions { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.quick-actions select { flex: 1 1 140px; min-width: 0; max-width: 100%; }
+.home-main .stat { border: none; box-shadow: none; background: var(--page); padding: 12px; }
+.home-main .stat-value { font-size: 19px; }
+.home-main .stats + p { margin-top: 12px; }
+.month-switch { justify-content: space-between; margin: 16px 0 12px; }
+.month-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); text-align: center; gap: 5px; }
+.month-grid button { position: relative; min-width: 0; padding: 0; height: 43px; background: transparent; border: 1px solid transparent; border-radius: 11px; font-variant-numeric: tabular-nums; }
+.month-grid button[aria-current] { border-color: var(--brand); }
+.month-grid button:hover:enabled, .month-grid button.practiced { color: var(--brand-dark); background: var(--brand-soft); }
+.month-grid button.practiced::after { content: ""; position: absolute; bottom: 3px; left: calc(50% - 2px); height: 4px; width: 4px; border-radius: 50%; background: currentColor; }
+.month-grid button[aria-pressed="true"]:enabled { background: var(--brand); color: white; }
+.day-activity { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 16px; }
+.day-activity p { margin-top: 8px; }
+.day-entry { display: grid; grid-template-columns: 1fr auto; padding: 10px 0; gap: 2px; overflow-wrap: anywhere; }
+.day-entry:hover { color: var(--brand-dark); }
+.day-entry svg { transform: rotate(-90deg); grid-column: 2; grid-row: 1 / 3; align-self: center; width: 18px; height: 18px; }
+@media (max-width: 1150px) {
+  .home-main .stat { flex-direction: column; align-items: start; }
+  .home-layout > .panel, .home-main > .panel { padding: 18px; }
+}
+@media (max-width: 900px) {
+  .home-layout { grid-template-columns: minmax(0, 1fr); }
+  .top nav { gap: 4px; }
+  .top nav a { padding-inline: 9px; font-size: 14px; }
+  .wordmark { flex-basis: auto; }
+}
+@media (min-width: 541px) and (max-width: 710px) {
+  .top nav svg { display: none; }
+  .header-inner { gap: 9px; padding-inline: 10px; }
+  .wordmark { font-size: 21px; }
+}
+@media (max-width: 710px) {
+  .home-page { padding: 18px 14px 32px; }
+  .home-page .workspace-heading { flex-direction: row; align-items: center; gap: 8px; }
+  .home-page .workspace-heading .button { font-size: 13px; padding-inline: 9px; }
+  .daily-step, .resume-row { flex-wrap: wrap; }
+  .resume-row > div { flex-basis: 100%; }
+  .resume-row .button { width: 100%; }
+  .daily-step .button { margin-left: 42px; }
+  .daily-step > div { flex-basis: calc(100% - 42px); }
+  .quick-actions select { flex-basis: 100%; }
+  .quick-actions .button { flex: 1; padding-inline: 6px; font-size: 14px; }
+  .home-main .stat { padding: 9px; }
+  .home-main .stat-value { font-size: 16px; }
+  .month-grid button { height: 37px; }
+}

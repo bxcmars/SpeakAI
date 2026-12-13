@@ -270,6 +270,23 @@ class ArticleStore:
                 ON CONFLICT (attempt_id) DO UPDATE SET result = excluded.result
                 """, (attempt_id, result))
 
+    def learning_activity(self) -> list[dict]:
+        """Calendar metadata only. Keep deleted readings in history but exclude them from resume."""
+        with closing(self._connect()) as db:
+            rows = db.execute("""
+                SELECT a.id AS attempt_id, v.article_id, v.id AS version_id, v.version, v.title,
+                       d.article_id IS NOT NULL AS deleted, r.first_attempt_id,
+                       json_extract(a.report, '$.created_at') AS created_at,
+                       json_extract(a.report, '$.duration_seconds') AS duration_seconds,
+                       json_extract(a.report, '$.retry_segment_id') AS segment_id,
+                       json_extract(a.report, '$.sentence_id') AS sentence_id
+                FROM attempts a JOIN article_versions v ON v.id = a.version_id
+                LEFT JOIN deleted_articles d ON d.article_id = v.article_id
+                LEFT JOIN attempt_retries r ON r.attempt_id = a.id
+                ORDER BY a.rowid DESC
+            """)
+            return [dict(row) for row in rows]
+
     def list_first_readings(self, article_id: int, before: int | None, *, include_retries=False) -> dict | None:
         with closing(self._connect()) as db:
             if db.execute("SELECT 1 FROM articles WHERE id = ?", (article_id,)).fetchone() is None:

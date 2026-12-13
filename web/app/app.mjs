@@ -1,3 +1,4 @@
+import { showHome } from './home.mjs';
 import { editArticle } from './editor.mjs';
 import { showLibrary } from './library.mjs';
 import { parseRoute, routeFor } from './model.mjs';
@@ -8,7 +9,7 @@ import { el, showError } from './ui.mjs';
 const content = document.getElementById('content');
 const primary = document.getElementById('primary-nav');
 const menu = document.getElementById('menu-toggle');
-let activeHash = location.hash || '#training';
+let activeHash = location.hash || '#home';
 let leaveTraining = null;
 let entryIndex = history.state?.speakaiEntry ?? 0;
 let restoring = false;
@@ -32,9 +33,9 @@ document.addEventListener('keydown', event => {
   }
 });
 
-function openEditor(article, page) {
+function openEditor(article, page, sample) {
   if (leaveTraining?.busy() || leaveTraining?.dirty()) return;
-  editArticle({ article, onSaved: version => {
+  editArticle({ article, sample, onSaved: version => {
     if (page === 'library') render();
     else navigate(routeFor('training', { article: version.article_id }));
   } });
@@ -49,7 +50,7 @@ async function render(focus = false) {
     if (link.hash === '#' + route.page) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
-  document.title = { library: '文章库', records: '学习记录', training: '朗读训练' }[route.page] + ' · SpeakAI';
+  document.title = { home: '学习首页', library: '文章库', records: '学习记录', training: '朗读训练' }[route.page] + ' · SpeakAI';
   const root = el('div', 'page page-' + route.page);
   content.replaceChildren(root);
   if (focus) content.focus();
@@ -62,7 +63,7 @@ async function render(focus = false) {
       history.replaceState({ speakaiEntry: entryIndex }, '', hash);
     },
   };
-  const page = { library: showLibrary, records: showRecords, training: showTraining }[route.page];
+  const page = { home: showHome, library: showLibrary, records: showRecords, training: showTraining }[route.page];
   try { await page(root, options); }
   catch (error) { if (root.isConnected) showError(root, error, render); }
 }
@@ -107,7 +108,7 @@ document.addEventListener('click', event => {
   navigate(anchor.hash);
 });
 function syncLocation() {
-  const hash = location.hash || '#training';
+  const hash = location.hash || '#home';
   if (restoring && history.state?.speakaiEntry === entryIndex && hash === activeHash) restoring = false;
   navigate(hash, true);
 }

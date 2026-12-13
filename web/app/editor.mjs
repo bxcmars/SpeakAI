@@ -3,7 +3,7 @@ import { button, el, iconButton } from './ui.mjs';
 
 const dialog = document.getElementById('editor');
 
-export function editArticle({ article, onSaved }) {
+export function editArticle({ article, sample, onSaved }) {
   if (dialog.open) return;
   const header = el('div', 'dialog-heading');
   const close = iconButton('关闭文章编辑', 'close');
@@ -15,12 +15,12 @@ export function editArticle({ article, onSaved }) {
   const name = el('input');
   name.required = true;
   name.maxLength = 200;
-  name.value = article?.title ?? '';
+  name.value = article?.title ?? sample?.title ?? '';
   const body = el('textarea');
   body.required = true;
   body.maxLength = 200000;
   body.rows = 9;
-  body.value = article?.body ?? '';
+  body.value = article?.body ?? sample?.body ?? '';
   body.lang = 'en';
   const nameLabel = el('label', 'field', '文章标题');
   nameLabel.append(name);

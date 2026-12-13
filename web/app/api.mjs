@@ -11,6 +11,7 @@ async function request(path, options) {
 const articlePath = id => '/api/articles/' + encodeURIComponent(id);
 const attemptPath = id => '/api/attempts/' + encodeURIComponent(id);
 
+export const getActivity = () => request('/api/learning-activity');
 export const listArticles = () => request('/api/articles');
 export const listDeletedArticles = () => request('/api/articles?deleted=true');
 export const getArticle = (id, version) => request(articlePath(id) + (version == null ? '' : '?version_id=' + encodeURIComponent(version)));
