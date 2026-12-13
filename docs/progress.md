@@ -391,3 +391,9 @@ python -B .\experiments\pronunciation\compare_phone_ctc.py --model-dir .\local\m
 - P03 的原始父记录正确，首读缺少漏词项导致逐词对照为空。旧库只读复查、重新提交、首读与重读原声回放均通过。108 条公开剪词中 30 条提示漏读，20 条提示替换，58 条无法唯一定位。剪词实验未复现 P02 补词，不能代表自然漏读准确率。
 - 新 18 人、108 条 L2-ARCTIC 实录有 3,258 个可比音素。冻结规则命中 116、误报 146、漏报 252，召回 31.52%，精确率 44.27%。三条长文按相同声学证据口径从 533/575 提高到 546/575。学习参考默认关闭，正式评分启用 0 项。第二台 Windows 等模型通过本机上线审查后再验证。
 - 本机空缓存安装、哈希校验、缓存推理、Python 173 项、Node 22 项、16 组回归和 Edge 14 个布局通过。2026-12-13 用 Edge 159.0.4402.55 在回环服务 `/#training?attempt=…` 重放原 WAV。桌面报告视口 1540 × 940，截图和验收 JSON 来自本机 `local/cache/app/frontend-1797095801611`，原数据库与重建报告分开保存。课程可对照 `local/evidence/E031-review-first.png` 和 `E031-review-retry.png`。16 项本机证据见 `E031-checksums.csv`。[命令、对照表和失败分析](../experiments/pronunciation/pronunciada-reading-review.md)
+
+## E032 · 2026-12-13 · CROTTC-IF 独立实验
+
+- 基线 PR #26，验收提交 `848e0952da83b64db7c34b1fc3f731d0d64d44e3`。[复现命令](../experiments/pronunciation/crottc/run.md)和[版本与授权记录](../experiments/pronunciation/crottc/sources.json)。开发机 CPU 与 RTX 4060 各完成 206 条公开录音。候选未达预设条件，权重授权未确认，未启用纠错或变更评分。
+- P05 整段 CUDA 推理约 71 分钟仍无输出，按要求停止并记录性能失败。CPU 与 GPU 各 11 个已有窗口分别归档。Python 191 项、Node 22 项、Edge 12 个布局通过，跳过长文复测。
+- 本机证据索引 `local/evidence/E032-checksums.csv`。原始交流截图 `E032-01-codex-dual-model.png` 记录了双模型分工的讨论。停止记录为 `E032-P05-stop.json`。

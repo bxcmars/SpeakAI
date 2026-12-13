@@ -50,6 +50,8 @@ Pronunciada 1.3.0 FP16 可随本机首读和重练运行影子模式，回执写
 
 遇到转写和音素时间不一致的提示，在「待改进内容」回听上下文，再打开同一句重读报告中的「首读」和「重读」。重读转写匹配只说明识别结果，不能凭此判断发音改善。学习参考默认关闭，正式评分仍待验证。[漏词复查、独立说话者与长文实测](experiments/pronunciation/pronunciada-reading-review.md)
 
+[Pronunciada 与 CROTTC-IF 离线实验命令](experiments/pronunciation/crottc/run.md)仅供独立研究。日常安装和朗读流程不加载 CROTTC-IF。
+
 | 项目 | 验证状态 |
 | --- | --- |
 | 环境与依赖 | `SpeakAI` 使用 Python 3.12.16。`pip check` 通过，Kokoro ONNX 0.6.1 和 Piper TTS 1.8.0 均可导入，ONNX Runtime 可使用 CPU。 |
