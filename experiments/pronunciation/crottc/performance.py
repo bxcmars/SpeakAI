@@ -9,6 +9,8 @@ from .inputs import OUTPUT, REPORTS
 
 
 def summarize(rows, seconds, native=False):
+    if any(r.get("failed") and "peak_rss" not in r for r in rows):
+        raise ValueError("Incomplete timing batch. Check the worker failure rows.")
     calls = [r["elapsed_seconds" if native else "elapsed_s"] for r in rows]
     card = [r["peak_gpu"] for r in rows if r.get("peak_gpu")]
     return dict(calls=len(rows), failed=sum(bool(r.get("failed") or r.get("reason")) for r in rows),
@@ -38,7 +40,9 @@ def benchmarks(gpu_path, cpu_path, probes, cpu_public=None):
         meta["cpu_public"] = validate([r for r in manifest if r["reference"]], other, "cpu")
     meta["native"] = dict(load_s=next(iter(native.values()))["model_load_seconds"])
     groups = {"public": public, "short": ["P01", "P02", "P03", "P04", "P06"],
-              "windows": [r["id"] for r in private if r["id"].startswith("P05-")], "whole": ["P05"]}
+              "windows": [r["id"] for r in private if r["id"].startswith("P05-")]}
+    if "P05" in sizes:  # Historical E032 manifests only.
+        groups["whole"] = ["P05"]
     extra = {}
     for device, path in probes.items():
         name = "cpu_frames" if device == "cpu" else "gpu_frames"

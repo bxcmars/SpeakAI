@@ -45,7 +45,10 @@ def arctic(key):
         if tag != "a" and target is None:
             continue
         actual = target if tag == "correct" else normalize(p.label.split(",")[1])
-        rows.append(dict(target=None if tag == "a" else target,
+        source = [s.strip() for s in p.label.split(",")]
+        rows.append(dict(raw_target=None if tag == "a" else source[0],
+                         raw_actual=None if tag == "d" else source[0 if tag == "correct" else 1],
+                         target=None if tag == "a" else target,
                          actual=None if tag == "d" else actual, tag=tag, time=[p.start, p.end]))
     return rows
 
@@ -61,7 +64,9 @@ def epadb(key):
         if target == actual == "0" and grade == "+":
             continue  # Permitted null variant, not a target, perceived phone or insertion.
         tag = "correct" if grade == "+" else "a" if target == "0" else "d" if actual == "0" else "s"
-        rows.append(dict(target=None if target == "0" else normalize(target),
+        rows.append(dict(raw_target=None if target == "0" else target,
+                         raw_actual=None if actual == "0" else actual,
+                         target=None if target == "0" else normalize(target),
                          actual=None if actual == "0" else normalize(actual), tag=tag, time=None))
     annotations = [p for p in tier(folder / "annotations_1" / (key + ".TextGrid"), "annotation")
                    if p.label.lower().strip() not in ("sil", "sp", "")]
