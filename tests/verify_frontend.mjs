@@ -194,6 +194,29 @@ async function browser(label, audioFile, run) {
   }
 }
 
+async function checkPhoneLayout(page, width) {
+  const result = await page.evaluate(`(() => {
+    const list = document.querySelector('.phone-groups');
+    const compare = document.querySelector('.phone-comparison');
+    const last = list.querySelector('.panel:last-child .sound-tile:last-child');
+    const top = compare.getBoundingClientRect().top;
+    const listTop = list.getBoundingClientRect().top;
+    const player = compare.querySelector('audio');
+    player.hidden = false;
+    const stable = listTop === list.getBoundingClientRect().top;
+    player.hidden = true;
+    list.scrollTop = list.scrollHeight;
+    last.click();
+    return {
+      fixed: stable && document.documentElement.scrollHeight <= innerHeight && top === compare.getBoundingClientRect().top,
+      visible: last.getBoundingClientRect().bottom <= innerHeight && list.clientHeight > 0 && compare.clientHeight > 0,
+      overflow: list.scrollHeight - list.clientHeight,
+    };
+  })()`);
+  assert.ok(result.fixed && result.visible, width + 'px ' + JSON.stringify(result));
+  if (width >= 1280) assert.equal(result.overflow, 0);
+}
+
 async function checkPhonemes(page) {
   assert.equal(await page.evaluate('document.querySelector("#primary-nav a:nth-child(2)").hash'), '#phonemes');
   await page.click('#primary-nav a[href="#phonemes"]');
@@ -898,6 +921,7 @@ try {
           await page.click('#primary-nav a[href="#' + section + '"]');
         }
         await page.waitFor(ready);
+        if (section === 'phonemes') await checkPhoneLayout(page, width);
         const overflow = await page.evaluate('document.documentElement.scrollWidth > window.innerWidth');
         assert.equal(overflow, false, width + 'px ' + section + ' overflow');
         if (width === 1280 && ['library', 'training'].includes(section)) {

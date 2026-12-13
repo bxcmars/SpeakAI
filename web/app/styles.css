@@ -495,10 +495,24 @@ dialog::backdrop { background: rgb(28 26 48 / 40%); }
 .phone-layout { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(325px, 1fr); gap: 18px; align-items: start; }
 .phone-groups { min-width: 0; display: grid; gap: 16px; }
 .phone-layout .panel { padding: 20px; }
-.phone-comparison { position: sticky; top: 92px; scroll-margin-top: 90px; }
+.phone-guide {
+  height: calc(100dvh - 76px);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  padding-block: 18px;
+}
+.phone-guide .workspace-heading { margin-bottom: 14px; }
+.phone-layout { min-height: 0; grid-template-rows: minmax(0, 1fr); }
+.phone-groups, .phone-comparison {
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.phone-groups { grid-auto-rows: max-content; }
 .phone-comparison .audio { margin-top: 8px; }
 .phone-comparison .muted:not(:empty) { margin-top: 12px; font-size: 14px; }
-.sound-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 9px; margin-top: 16px; }
+.sound-grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
 .sound-tile { display: grid; gap: 2px; padding: 9px 3px; background: var(--page); border: 1px solid transparent; border-radius: 11px; color: var(--muted); font-size: 13px; }
 .sound-tile strong { font-size: 19px; color: var(--strong); }
 .sound-tile:hover { border-color: var(--brand); }
@@ -510,15 +524,38 @@ dialog::backdrop { background: rgb(28 26 48 / 40%); }
 .sound-line { font-size: 19px; margin: 6px 0 10px; }
 .sound-line strong { font-size: 26px; }
 .sound-line button { margin-left: auto; }
+@media (min-width: 851px) and (max-width: 1040px) {
+  .sound-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+@media (max-height: 840px), (max-width: 1040px) {
+  .phone-layout .panel { padding: 12px; }
+  .sound-tile { padding-block: 5px; }
+  .sound-grid { margin-top: 8px; gap: 6px; }
+  .sound-card { margin-top: 8px; padding: 10px; }
+  .sound-line { margin-block: 2px 5px; }
+}
 @media (max-width: 850px) {
-  .phone-layout { grid-template-columns: minmax(0, 1fr); }
-  .phone-comparison { position: static; grid-row: 1; }
+  .phone-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: min(65%, 400px) minmax(0, 1fr);
+    gap: 10px;
+  }
+  .phone-comparison { grid-row: 1; min-height: 0; align-self: stretch; }
+  .phone-guide { padding-block: 10px; }
+  .phone-guide .workspace-heading { gap: 6px; margin-bottom: 10px; }
   .phone-guide .workspace-heading { flex-direction: column; align-items: start; }
   .phone-layout .panel { padding: 14px; }
   .sound-grid { grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 6px; }
   .sound-card { padding: 12px; }
 }
-@media (max-height: 660px) { .phone-comparison { position: static; } }
+@media (max-width: 540px) {
+  .phone-guide { height: calc(100dvh - 62px); }
+}
+@media (max-height: 540px) {
+  .phone-guide .page-title p { display: none; }
+  .phone-guide { padding-block: 4px; }
+  .phone-guide .workspace-heading { flex-flow: row wrap; align-items: center; margin-bottom: 4px; }
+}
 .phone-lesson { display: grid; gap: 8px; margin-block: 10px; }
 .phone-example { padding: 10px; border: 1px solid var(--line); background: var(--surface); border-radius: 10px; }
 .phone-example p, .review-note { font-size: 14px; color: var(--muted); }

@@ -100,7 +100,7 @@ export function showPhonemes(root) {
       tile.setAttribute('aria-pressed', 'false');
       tile.onclick = () => {
         choose(key, tile);
-        if (matchMedia('(max-width: 850px)').matches) compare.scrollIntoView({ block: 'start' });
+        compare.scrollTop = 0;
       };
       grid.append(tile);
       if (key === 'TH') choose(key, tile);
