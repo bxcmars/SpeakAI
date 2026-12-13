@@ -1,3 +1,4 @@
+import { wordBankPanel } from './word-bank.mjs';
 import { allHistory, compareReadings, listArticles, listDeletedArticles } from './api.mjs';
 import { insightsPanel } from './insights.mjs';
 import { dailyDurations, duration, formatDate, localDay, recentFirst, routeFor } from './model.mjs';
@@ -213,7 +214,14 @@ export async function showRecords(root, { reload }) {
   railItem.setAttribute('aria-current', 'page');
   const jump = button('对比首读', 'target', 'rail-link record-jump');
   const practice = button('专项训练', 'target', 'rail-link record-jump');
-  rail.append(railItem, practice, jump);
+  const words = button('个人薄弱词库', 'book', 'rail-link record-jump');
+  const bank = wordBankPanel(task => {
+    const insights = body.querySelector('#practice-insights');
+    insights.selectReading(task);
+    insights.scrollIntoView({ block: 'start' });
+  });
+  words.onclick = () => bank.scrollIntoView({ block: 'start' });
+  rail.append(railItem, practice, words, jump);
   const content = el('div', 'workspace records-workspace');
   const head = el('section', 'workspace-heading');
   const tabs = el('div', 'date-tabs');
@@ -260,7 +268,7 @@ export async function showRecords(root, { reload }) {
     stats.append(stat('练习过的文章', new Set([...firsts, ...retries].map(item => item.article_id)).size + ' 篇', 'book'),
       stat('累计朗读时长', duration(elapsed), 'clock', 'green'),
       stat('首读 / 重读', firsts.length + ' / ' + retries.length + ' 次', 'mic', 'blue'));
-    const insights = insightsPanel(articles, history, dateRange, selectedReading, row => { selectedReading = row; });
+    const insights = insightsPanel(articles, history, dateRange, selectedReading, row => { selectedReading = row; }, bank.refreshMarks);
     const list = panel('练习记录', 'clock');
     const kinds = el('div', 'date-tabs record-kinds');
     for (const [retry, label] of [[false, '首读 ' + firsts.length], [true, '重读 ' + retries.length]]) {
@@ -311,7 +319,7 @@ export async function showRecords(root, { reload }) {
     }
     compare = comparisonPanel(history, articles);
     compare.id = 'comparison';
-    body.replaceChildren(stats, trend(firsts), list, insights, compare);
+    body.replaceChildren(stats, trend(firsts), list, insights, bank, compare);
   }
 
   render();

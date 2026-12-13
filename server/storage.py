@@ -49,6 +49,21 @@ CREATE INDEX IF NOT EXISTS retries_by_first_attempt ON attempt_retries(first_att
 CREATE TABLE IF NOT EXISTS deleted_articles (
     article_id INTEGER PRIMARY KEY REFERENCES articles(id)
 );
+CREATE TABLE IF NOT EXISTS favorites (
+    article_id INTEGER PRIMARY KEY REFERENCES articles(id),
+    selected INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS practice_tasks (
+    attempt_id TEXT NOT NULL REFERENCES attempts(id),
+    segment_id INTEGER NOT NULL,
+    focus INTEGER,
+    skipped INTEGER,
+    PRIMARY KEY (attempt_id, segment_id)
+);
+CREATE TABLE IF NOT EXISTS review_words (
+    word TEXT PRIMARY KEY,
+    status TEXT NOT NULL DEFAULT 'review' CHECK(status IN ('review','focus','mastered'))
+);
 CREATE TABLE IF NOT EXISTS pronunciation_reports (
     attempt_id TEXT PRIMARY KEY REFERENCES attempts(id),
     result TEXT NOT NULL
@@ -173,6 +188,47 @@ class ArticleStore:
             if first_attempt_id is not None:
                 db.execute("INSERT INTO attempt_retries (attempt_id, first_attempt_id) VALUES (?, ?)",
                            (attempt_id, first_attempt_id))
+
+    def favorites(self, legacy=(), update=None):
+        with closing(self._connect()) as db, db:
+            if legacy:
+                db.executemany("""INSERT OR IGNORE INTO favorites SELECT id, 1 FROM articles WHERE id=?""",
+                               [(key,) for key in legacy if 0 < key < 2**63])
+            if update:
+                db.execute("""INSERT INTO favorites VALUES (?,?)
+                              ON CONFLICT(article_id) DO UPDATE SET selected=excluded.selected""", update)
+            return [r[0] for r in db.execute("SELECT article_id FROM favorites WHERE selected=1")]
+
+    def review_words(self, read_report):
+        from .learning import overview
+        with closing(self._connect()) as db, db:
+            words, counts, changes, tasks = overview(db, lambda raw: read_report(raw, self))
+            states = dict(db.execute("SELECT word, status FROM review_words"))
+            db.executemany("INSERT OR IGNORE INTO review_words(word) VALUES (?)",
+                           [(w,) for w in words if w not in states])
+            return {"tasks": tasks, "counts": counts, "changes": changes, "words": [
+                {"word": word, "status": states.get(word, "review"), "examples": examples}
+                for word, examples in sorted(words.items(), key=lambda pair: (-len(pair[1]), pair[0]))]}
+
+    def set_word_status(self, word, status):
+        with closing(self._connect()) as db, db:
+            return db.execute("UPDATE review_words SET status=? WHERE word=?", (status, word)).rowcount
+
+    def task_marks(self, attempt_id, segments, update=None, *, legacy=False):
+        with closing(self._connect()) as db, db:
+            if update:
+                segment_id, field, value = update
+                if field not in ("focus", "skipped"):
+                    raise ValueError(field)
+                # NULL means untouched. Never let another browser import over an explicit choice.
+                condition = f" AND {field} IS NULL" if legacy else ""
+                db.execute(f"UPDATE practice_tasks SET {field}=? WHERE attempt_id=? AND segment_id=?" + condition,
+                           (value, attempt_id, segment_id))
+            else:
+                db.executemany("INSERT OR IGNORE INTO practice_tasks(attempt_id,segment_id) VALUES (?,?)",
+                               [(attempt_id, segment_id) for segment_id in segments])
+            return {r[0]: {"focus": bool(r[1]), "skipped": bool(r[2])} for r in db.execute(
+                "SELECT segment_id,focus,skipped FROM practice_tasks WHERE attempt_id=?", (attempt_id,))}
 
     def get_attempt(self, attempt_id: str) -> str | None:
         with closing(self._connect()) as db:

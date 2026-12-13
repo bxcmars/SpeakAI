@@ -1,8 +1,8 @@
-import { getInsights } from './api.mjs';
+import { getInsights, saveTask } from './api.mjs';
 import { formatDate, localDay, routeFor } from './model.mjs';
 import { button, el, link, panel, select } from './ui.mjs';
 
-const names = {
+export const names = {
   alignment_review: '词时间需核听',
   suspected_omission: '疑似漏读', suspected_substitution: '疑似替换',
   suspected_repetition: '疑似重复', suspected_addition: '疑似增读',
@@ -51,7 +51,7 @@ function trend(points, name, key) {
   return svg;
 }
 
-export function insightsPanel(articles, history, dateRange, initial, onSelection) {
+export function insightsPanel(articles, history, dateRange, initial, onSelection, onMarks) {
   const result = panel('专项训练与能力变化', 'target');
   result.id = 'practice-insights';
   result.classList.add('insights-panel');
@@ -136,20 +136,11 @@ export function insightsPanel(articles, history, dateRange, initial, onSelection
     const replay = el('audio', 'clip-player');
     replay.controls = true;
     replay.hidden = true;
-    const note = el('p', 'muted', '先核听原声，再决定是否重读。重点和跳过标记仅保存在本浏览器，按首读记录分别保存。');
+    const note = el('p', 'muted', '先核听原声，再决定是否重读。重点和跳过标记按首读记录保存在本机。');
     let skipped = 0;
-    const tasks = latest.recommendations.map(suggestion => {
-      const key = [suggestion.version_id, suggestion.attempt_id, suggestion.segment_id].join('.');
-      const id = 'speakai.skip.' + key;
-      const pin = 'speakai.focus.' + key;
-      let skip = false;
-      let focus = false;
-      try {
-        skip = localStorage.getItem(id) === '1';
-        focus = localStorage.getItem(pin) === '1';
-      } catch { /* Practice is available without storage. */ }
-      return { suggestion, id, pin, skip, focus };
-    }).sort((a, b) => Number(b.focus) - Number(a.focus));
+    const tasks = latest.recommendations.map(suggestion => ({
+      suggestion, skip: suggestion.skipped, focus: suggestion.focus,
+    })).sort((a, b) => Number(b.focus) - Number(a.focus));
     const active = tasks.filter(task => !task.skip);
     counts.textContent = '待核听 ' + active.length + ' 段 · 重点 ' + active.filter(task => task.focus).length + ' 段';
     filter.disabled = !tasks.length;
@@ -157,7 +148,7 @@ export function insightsPanel(articles, history, dateRange, initial, onSelection
       ? task.focus : task.suggestion.issues.some(issue => issue.kind === filter.value)));
     if (!matching.length && tasks.length) queue.append(el('p', 'muted', active.length
       ? '没有符合筛选条件的句段，可切换至全部任务。' : '所有句段均已跳过，可在下方恢复。'));
-    for (const { suggestion, id, pin, skip, focus } of [...matching.slice(0, shown), ...tasks.filter(task => task.skip)]) {
+    for (const { suggestion, skip, focus } of [...matching.slice(0, shown), ...tasks.filter(task => task.skip)]) {
       const row = el('div', 'finding' + (focus && !skip ? ' focus-task' : ''));
       const words = Array.from(new Set(suggestion.issues.map(issue =>
         [names[issue.kind], issue.expected || issue.spoken].filter(Boolean).join(' · '))));
@@ -183,31 +174,26 @@ export function insightsPanel(articles, history, dateRange, initial, onSelection
       if (!skip) {
         const mark = button(focus ? '取消重点' : '设为重点', 'star', 'button secondary slim mark-focus');
         mark.setAttribute('aria-pressed', String(focus));
-        mark.addEventListener('click', () => {
-          try {
-            if (focus) localStorage.removeItem(pin);
-            else localStorage.setItem(pin, '1');
-          } catch {
-            note.textContent = '本浏览器无法保存重点标记。';
-            return;
-          }
-          practiceQueue(selected);
-          filter.focus({ preventScroll: true });
-        });
+        mark.addEventListener('click', () => update('focus', !focus));
         row.append(mark);
       }
       const toggle = button(skip ? '恢复练习' : '暂时跳过', null, 'button secondary slim');
-      toggle.addEventListener('click', () => {
+      toggle.addEventListener('click', () => update('skipped', !skip));
+      async function update(field, value) {
+        const current = latest;
+        for (const control of row.querySelectorAll('button')) control.disabled = true;
         try {
-          if (skip) localStorage.removeItem(id);
-          else localStorage.setItem(id, '1');
+          Object.assign(suggestion, await saveTask(suggestion, field, value));
+          onMarks?.();
+          if (latest !== current) return;
+          replay.pause();
+          practiceQueue(selected);
+          filter.focus({ preventScroll: true });
         } catch {
-          note.textContent = '本浏览器无法保存跳过状态，仍可继续练习。';
-          return;
+          note.textContent = '未能保存标记，请重试。';
+          for (const control of row.querySelectorAll('button')) control.disabled = false;
         }
-        replay.pause();
-        practiceQueue(selected);
-      });
+      }
       row.append(toggle);
       if (skip) skipped++;
       (skip ? hidden : queue).append(row);
@@ -239,6 +225,20 @@ export function insightsPanel(articles, history, dateRange, initial, onSelection
     try {
       const info = await getInsights(article.value, version.value, controller.signal, reading.value);
       if (controller.signal.aborted || !result.isConnected) return;
+      let migrated = false;
+      for (const task of info.recommendations) {
+        const key = [task.version_id, task.attempt_id, task.segment_id].join('.');
+        for (const [field, prefix] of [['focus', 'speakai.focus.'], ['skipped', 'speakai.skip.']]) {
+          let saved;
+          try { saved = localStorage.getItem(prefix + key); } catch { continue; }
+          if (saved !== '1') continue;
+          Object.assign(task, await saveTask(task, field, true, true));
+          migrated = true;
+          try { localStorage.removeItem(prefix + key); } catch {}
+        }
+      }
+      if (controller.signal.aborted || !result.isConnected) return;
+      if (migrated) onMarks?.();
       latest = info;
       practiceQueue(selected);
       updateHistory();
