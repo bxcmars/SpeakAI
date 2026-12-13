@@ -377,3 +377,10 @@ python -B .\experiments\pronunciation\compare_phone_ctc.py --model-dir .\local\m
 - 在本机验收入口 `127.0.0.1:8766` 核对。六份报告与数据库一致，六条完整 WAV 回放均返回 200，字节与本机保存文件一致。15 个疑似问题回放和 P05 的首、中、尾三个词级窗口均与原始 PCM 对应。六份 Pronunciada 1.3.0 FP16 影子回执均完成。回放文件核验和用户听感分别记录。
 - P02 按操作稿应漏读 `fresh`，ASR 却识别出 `fresh`，只提示 `shared → shut`；因此漏词定位和 P03 的这处首读对照未通过，重读保存与回放通过。P04 的完全错配仅匹配 3/16 个目标词，影子流程拦截了本次评分。P05 的 84.58 秒录音生成 7 个窗口，5 个具备有效证据，覆盖 61/148 个目标词（41.2%），整篇分数仍需单独验证。P01、P03、P06 的短句或整条回执也因内容差异或对齐歧义未产生有效候选分。六条属于实机端到端验收，正式数值评分的独立验证状态仍待补。
 - 审计和三张 Edge 原图分别归档为 `local/evidence/E029-01-microphone-audit.json`、`E029-02-short-first-read.png`、`E029-03-short-retry.png`、`E029-04-long-article.png`，完整性清单为 `E029-checksums.csv`。截图于 12 月 12 日用 Edge `158.0.4370.61`，在 1540 × 940 视口重开原验收数据库已有报告取得。P05 原图可见横向滚动、右侧内容被截，保留作长文布局的复现证据。音频、真实回执和图片都留在本机。写课程报告可把 P02 的漏词误判和 P04 的错配拦截并列说明，并引用 P05 的真实覆盖率。
+
+## E030 · 2026-12-12 · Pronunciada 评分产品化
+
+- 从 PR #24 的 `3ef2cec97d1feb3139f9508d3b7d6b1d18a2ea14` 开始。重跑 `python -B -m experiments.pronunciation.pronunciada_acceptance` 得到 6/6 条录音和完整影子回执。两组首读与重读关联保留，P04 错配被拒。P02 的 `fresh` 漏读识别和对应 P03 对照仍失败。E029 原声核对留档可用于展示成功和失败路径。
+- AI 辅助定位了音素漏报的主要原因。77 个人工错误仅三处未配对，其余漏报已有模型分。开发组冻结阈值后，L2-ARCTIC 同一留出组召回从 2.22% 升至 31.11%，精确率 63.64%。公开短句的 5–20 词发音准确度配对 1,846/2,113 条，校准后 MAE 6.07。将人评一致性、模型性能和单录音证据分别记入审查表。正式启用维度为 0。[音素根因](../experiments/pronunciation/pronunciada-phone-diagnosis.md) · [数值复算](../experiments/pronunciation/pronunciada-score-validation.md)
+- P05 同 WAV 的有效覆盖从 61/148 词升至 128/148 词，分窗推理由 1.18 秒变为 1.79 秒。两段公开自然长文一段保持 179/184 词，另一段由 171/243 升至 236/243 词。课程报告可将 E029 的截断原图与 E030 的桌面报告原图配对，并用 86.5% 说明已评分片段的范围。正式全文分缺独立人评。[产品化审查](../experiments/pronunciation/pronunciada-product-review.md)
+- 本机通过 164 项 Python、21 项 Node、12 个 Edge 页面布局和两个 P05 布局。Edge 使用本机既有 WAV 验证短句参考、P05 覆盖、重练、回放与历史，缓存通过固定版本和 SHA-256 核验。保留原图、原始日志和回执到 `local/evidence/E030-*`，条目与哈希见 `local/evidence/E030-checksums.csv`，命令见 `local/evidence/E030-repro.md`。本轮记录 AI 协作和排错过程，Codex 原对话截图与第二台 Windows 电脑部署待核对。

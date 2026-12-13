@@ -22,6 +22,7 @@ from .demo import DEFAULT_DEMO_VOICE, DemoUnavailable, DemoVoice
 from .imports import MAX_IMPORT_BYTES, ArticleImportError, preview_document
 from .progress import progress_series, recommended_practice
 from .pronunciation_calibration import ARTICLE_SCORE_SCOPE, SHORT_SENTENCE_SCOPE
+from .pronunciada_product import public_assessment
 from .pronunciada_shadow import ShadowQueue
 from .reading import ReadingAttempts, SentenceRetry, demo_word_timings
 from .speech import SpeechProviders, configured_providers
@@ -125,7 +126,8 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
     providers = providers or configured_providers(local_directory, os.environ)
     demo_audio = providers.demo
     attempts = ReadingAttempts(local_directory, providers.asr, providers.pauses)
-    shadow_enabled = os.environ.get("SPEAKAI_PRONUNCIADA_SHADOW") == "1"
+    reference_enabled = os.environ.get("SPEAKAI_PRONUNCIADA_REFERENCE") == "1"
+    shadow_enabled = reference_enabled or os.environ.get("SPEAKAI_PRONUNCIADA_SHADOW") == "1"
     shadow_cache = Path(os.environ.get("SPEAKAI_PRONUNCIADA_CACHE", local_directory / "models" / "pronunciada"))
 
     @asynccontextmanager
@@ -357,6 +359,22 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         if report is None:
             raise HTTPException(404, "找不到这次朗读。")
         return json.loads(report)
+
+    @api.get("/api/attempts/{attempt_id}/pronunciada")
+    def pronunciada_reference(attempt_id: str, store: Store, response: Response) -> dict:
+        response.headers["Cache-Control"] = "no-store"
+        if not reference_enabled:
+            return {"status": "disabled"}
+        report = get_attempt(attempt_id, store)
+        version = get_article(report["article_id"], store, report["version_id"])
+        try:
+            receipt = json.loads((api.state.shadow.directory / f"{report['attempt_id']}.json").read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            receipt = None
+        except (OSError, ValueError):
+            _LOGGER.warning("Could not read Pronunciada preview receipt for attempt %s", attempt_id)
+            receipt = {}
+        return public_assessment(report, version["body"], receipt)
 
     @lru_cache(maxsize=1)
     def _pronunciation_analyzer():
