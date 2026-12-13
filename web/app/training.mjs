@@ -1,5 +1,6 @@
 import { demoUrl, getArticle, getAttempt, getDemoTrack, getRetries, listArticles, wordDemoUrl } from './api.mjs';
-import { listeningRanges, practiceCue, retrySummary } from './practice.mjs';
+import { addLesson, phoneGuide, reviewControl } from './coach.mjs';
+import { listeningRanges, retrySummary } from './practice.mjs';
 import { acousticPanel } from './acoustic.mjs';
 import { countReadingTokens, findRetrySegment, formatDate, readingParts, routeFor } from './model.mjs';
 import { clockText, makeRecorder } from './recorder.mjs';
@@ -267,7 +268,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     const word = demoWords.find(w => w.start === item.start_offset && w.end === item.end_offset);
     const sentence = sentences.find(s => s.start <= item.start_offset && item.end_offset <= s.end);
     const index = markers.indexOf(node);
-    const label = finding ? findingLabels[finding.kind] : '原声';
+    const label = finding?.user_disputed ? '已标记误识别' : finding ? findingLabels[finding.kind] : '原声';
     reviewText.textContent = (index < 0 ? '' : (index + 1) + ' / ' + markers.length + ' · ')
       + node.textContent + ' · ' + label;
     review.hidden = false;
@@ -334,11 +335,11 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
               startDemo();
             });
           } else {
-            if (finding) {
+            if (finding && !finding.user_disputed) {
               markers.push(node);
               node.classList.add('needs-review');
-            } else currentWords.push({ node, item: part.item });
-            node.setAttribute('aria-label', finding ? findingLabels[finding.kind] + '，核听上下文 ' + part.text : '回听 ' + part.text);
+            } else if (!finding) currentWords.push({ node, item: part.item });
+            node.setAttribute('aria-label', finding ? (finding.user_disputed ? '已标记误识别' : findingLabels[finding.kind]) + '，核听上下文 ' + part.text : '回听 ' + part.text);
             node.addEventListener('click', () => listenAt(node, part.item));
           }
         }
@@ -371,7 +372,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     if (node) reveal(node);
   }
 
-  async function playClip(url, label, word, host = evidence, remaining = []) {
+  async function playClip(url, label, word, host = evidence, remaining = [], rate = 1) {
     if (!url || recorder?.capturing()) return;
     if (host !== review) dismissReview();
     stopPlayback(clip);
@@ -380,7 +381,9 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     clip.setAttribute('aria-label', label);
     clip.hidden = false;
     clipStatus.textContent = label;
+    clip.defaultPlaybackRate = rate;
     clip.src = url;
+    clip.playbackRate = rate;
     try {
       await clip.play();
       highlightWord(word);
@@ -665,7 +668,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   clip.addEventListener('ended', () => {
     highlightWord(null);
     const next = clipQueue.shift();
-    if (next && clip.isConnected) playClip(next.url, next.label, undefined, evidence, clipQueue);
+    if (next && clip.isConnected) playClip(next.url, next.label, undefined, clip.parentElement, clipQueue, next.rate ?? 1);
   });
   clip.addEventListener('pause', () => highlightWord(null));
 
@@ -752,12 +755,12 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   function coach(item, phone) {
     const word = demoWords.find(w => w.start === phone.start_offset && w.end === phone.end_offset);
     if (!word || !phone.audio_url) return;
-    const cue = practiceCue(phone.expected_phone);
     const tip = el('details', 'practice-cue');
     tip.append(el('summary', '', '跟练 ' + word.text));
-    if (cue) tip.append(el('p', '', cue));
     tip.append(el('p', 'muted', '先听示范，再回听原声。声学候选只供核对，不能据此判定错音。'));
     demoAction(tip, word, '听单词示范', acoustic.section);
+    addLesson(tip, phone.expected_phone, word.text, voiceSelect, playClip,
+      article.deleted ? null : () => wordDemoUrl(article, word, voiceSelect.value), phone.audio_url);
     const sentence = sentences.find(s => s.start <= word.start && word.end <= s.end);
     if (sentence && !article.deleted) {
       const jump = button('重读整句', 'reset', 'button secondary slim practice-retry');
@@ -808,7 +811,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     for (const [label, value] of [
       ['录音时长', Number.isFinite(activeReport.duration_seconds) ? activeReport.duration_seconds.toFixed(1) + ' 秒' : '—'],
       ['识别词数', activeReport.recognized_words?.length ?? '—'],
-      ['疑似问题', activeReport.findings?.length ?? '—'],
+      ['原始提示', activeReport.findings?.length ?? '—'],
     ]) {
       const metric = el('div');
       metric.append(el('strong', '', value), el('span', '', label));
@@ -867,7 +870,17 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     if (!activeReport.findings?.length) findings.append(el('p', 'muted', '本次转写没有标出疑似朗读问题。'));
     else findings.append(el('p', 'muted', '这些提示来自转写对齐，请回听原声核对。'));
 
-    for (const finding of activeReport.findings ?? []) {
+    const report = activeReport;
+    const reviewCount = el('p', 'review-note');
+    function updateReviewCount() {
+      const count = report.findings.filter(item => item.user_disputed).length;
+      reviewCount.textContent = '已标记误识别 ' + count + ' 处 · 标记只调整练习建议，不修改原始转写或评分。';
+    }
+    if (report.findings?.length) {
+      updateReviewCount();
+      findings.append(reviewCount);
+    }
+    for (const finding of report.findings ?? []) {
       const label = findingLabels[finding.kind];
       if (!label) continue;
       let segment = findRetrySegment(article.retry_segments, finding);
@@ -887,6 +900,16 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       const row = evidenceRow(label + ' · ' + wording, detail, finding.audio_url,
         segment && !article.deleted ? () => setTarget(segment) : null);
       demoAction(row, segment, '听句段示范');
+      if (segment && finding.audio_url && !article.deleted) {
+        const slow = button('慢速示范 → 原声', 'play', 'button secondary slim slow-compare');
+        slow.onclick = () => playClip(demoUrl(article, segment, voiceSelect.value), '1 / 2 · 0.75 倍句段示范',
+          undefined, row, [{ url: finding.audio_url, label: '2 / 2 · 原声上下文' }], 0.75);
+        row.append(slow);
+      }
+      reviewControl(row, report, finding, () => {
+        updateReviewCount();
+        if (activeReport === report && root.isConnected) paintText();
+      });
       findings.append(row);
     }
 
@@ -900,7 +923,12 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     if (analysis?.status === 'no_reliable_speech') findings.append(el('p', 'muted', '可用于停顿分析的语音不足。'));
     if (analysis?.status === 'measured' && !analysis.pauses.length) findings.append(el('p', 'muted', '未检出符合报告条件的内部停顿。'));
     const summary = retrySummary(first, activeReport);
-    if (summary) reports.append(el('p', 'retry-summary', summary));
+    if (summary) {
+      reports.append(el('p', 'retry-summary', '原始识别对照 · ' + summary));
+      if (first.findings?.some(f => f.user_disputed) || activeReport.findings?.some(f => f.user_disputed)) {
+        reports.append(el('p', 'muted', '对照保留原始转写结果，包含手动标记的误识别。请以回听为准。'));
+      }
+    }
     for (const comparison of summary ? activeReport.comparison : []) {
       const word = comparison.expected;
       const status = retryLabels[comparison.retry_status] ?? '待复核';
@@ -912,7 +940,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
         const compare = button('连听首读、示范和重读', 'play', 'button secondary slim compare-clips');
         compare.addEventListener('click', () => playClip(comparison.first_context_audio_url,
           '1 / 3 · 首读上下文 · ' + word, undefined, evidence, [
-            { url: wordDemoUrl(article, target, voiceSelect.value), label: '2 / 3 · 单词示范 · ' + word },
+            { url: wordDemoUrl(article, target, voiceSelect.value), label: '2 / 3 · 0.75 倍单词示范 · ' + word, rate: 0.75 },
             { url: comparison.retry_context_audio_url, label: '3 / 3 · 重读上下文 · ' + word },
           ]));
         row.append(compare);
@@ -952,7 +980,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       reports.querySelector('select')?.focus();
     },
   });
-  left.append(recorder.panel);
+  left.append(recorder.panel, phoneGuide(voiceSelect, playClip));
   track({
     dirty: recorder.dirty, busy: recorder.busy,
     close() { acoustic?.close(); stopPlayback(); cancelAnimationFrame(frame); recorder.close(); },

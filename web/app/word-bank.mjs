@@ -28,7 +28,7 @@ export function wordBankPanel(resume) {
   const content = el('div');
   const feedback = el('div', 'muted');
   feedback.setAttribute('role', 'status');
-  root.append(el('p', 'muted', '汇总未删除文章的全部首读，不受日期筛选影响。疑似问题请先核听，掌握状态由你标记。'),
+  root.append(el('p', 'muted', '汇总未删除文章的全部首读，排除已标记的误识别。日期筛选不影响词库，掌握状态由你标记。'),
     tasks, feedback, content);
   const search = el('input');
   search.type = 'search';

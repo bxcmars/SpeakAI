@@ -568,7 +568,7 @@ try {
     await page.waitFor('.article-card');
     await page.click('.article-card .icon-button');
     await page.waitFor('.article-card .icon-button[aria-pressed="true"]');
-    await page.click('#primary-nav a[href="#home"]');
+    await page.click('.wordmark[href="#home"]');
     await page.waitFor('.quick-record');
     await page.click('.quick-record');
     await page.waitFor('.reading-text');
@@ -630,6 +630,20 @@ try {
     await page.click('.word-review .icon-button');
     await page.click('.findings .finding .icon-button');
     await until(() => page.evaluate('document.querySelector(".clip-player").currentTime > 0'), 'omission excerpt playback');
+    await page.click('.findings .dispute');
+    await page.waitFor('.findings .dispute[aria-pressed="true"]');
+    assert.equal((await (await fetch(base + '/api/attempts/' + id)).json()).findings[0].user_disputed, true);
+    await page.click('.findings .dispute');
+    await until(() => page.evaluate('document.querySelector(".findings .dispute").getAttribute("aria-pressed") === "false"'), 'undo recognition feedback');
+    await page.click('.phone-guide summary');
+    assert.equal(await page.evaluate('document.querySelectorAll(".phone-guide option").length'), 39);
+    await page.click('.phone-guide .phone-example button');
+    await until(() => page.evaluate('document.querySelector(".phone-guide audio")?.currentTime > 0'), 'local example');
+    assert.equal(await page.evaluate('document.querySelector(".phone-guide audio").playbackRate'), 0.75);
+    await page.click('.findings .slow-compare');
+    await until(() => page.evaluate('document.querySelector(".findings audio")?.playbackRate === 0.75 && !document.querySelector(".findings audio").paused'), 'slow demo');
+    await until(() => page.evaluate('document.querySelector(".findings audio")?.src.includes("/findings/") && document.querySelector(".findings audio").currentTime > 0'), 'original context');
+    assert.equal(await page.evaluate('document.querySelector(".findings audio").playbackRate'), 1);
     await page.waitFor('.acoustic-panel > button:not(:disabled)');
     await page.click('.acoustic-panel > button');
     await page.waitFor('.acoustic-panel .acoustic-results > p');
@@ -651,7 +665,7 @@ try {
 
   const retried = await browser('retry', retryFile, async page => {
     await page.waitFor('.article-card');
-    await page.click('#primary-nav a[href="#home"]');
+    await page.click('.wordmark[href="#home"]');
     await page.waitFor('.today-retry');
     await page.click('.today-retry');
     await page.waitFor('.retry-actions select:focus');
@@ -663,7 +677,7 @@ try {
     assert.equal(report.first_attempt_id, first.id);
     assert.equal(report.retry_segment_id, 0);
     assert.equal(await page.evaluate('new URLSearchParams(location.hash.split("?")[1]).get("attempt")'), retryId);
-    await page.click('#primary-nav a[href="#home"]');
+    await page.click('.wordmark[href="#home"]');
     await page.waitFor('.resume-practice');
     assert.equal(await page.evaluate('document.querySelector(".task-count").textContent'), '2 / 2 已完成');
     await page.click('.resume-practice');
@@ -848,8 +862,13 @@ try {
     for (const [width, height] of [[1440, 900], [1280, 800], [768, 900], [390, 844]]) {
       await page.viewport(width, height);
       for (const [section, ready] of [['home', '.resume-practice'], ['library', '.article-card'], ['training', '.reading-text'], ['records', '.record-row']]) {
-        if (width === 390) await page.click('#menu-toggle');
-        await page.click('#primary-nav a[href="#' + section + '"]');
+        if (section === 'home') {
+          assert.equal(await page.has('#primary-nav a[href="#home"]'), false);
+          await page.click('.wordmark[href="#home"]');
+        } else {
+          if (width === 390) await page.click('#menu-toggle');
+          await page.click('#primary-nav a[href="#' + section + '"]');
+        }
         await page.waitFor(ready);
         const overflow = await page.evaluate('document.documentElement.scrollWidth > window.innerWidth');
         assert.equal(overflow, false, width + 'px ' + section + ' overflow');

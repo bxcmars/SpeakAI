@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { learningSummary } from '../web/app/activity.mjs';
-import { listeningRanges, practiceCue, retrySummary } from '../web/app/practice.mjs';
+import { listeningRanges, practiceCue, retrySummary, targets, phoneLesson } from '../web/app/practice.mjs';
 import { countReadingTokens, dailyDurations, findRetrySegment, parseRoute, partitionText, readingParts, routeFor } from '../web/app/model.mjs';
 
 test('record subpages keep the selected first reading in a shareable URL', () => {
@@ -119,4 +119,18 @@ test('empty and archived activities never lead to a deleted recording task', () 
   assert.equal(data.week.days, 1);
   assert.equal(parseRoute('#home').page, 'home');
   assert.equal(parseRoute('#training?article=1&action=record').action, 'record');
+});
+
+test('all 39 dictionary targets have distinct examples and explained contrasting phones', () => {
+  assert.equal(targets.length, 39);
+  for (const phone of targets) {
+    const lesson = phoneLesson(phone);
+    assert.ok(lesson.tip && lesson.difference && lesson.ipa && lesson.alternate);
+    assert.notEqual(lesson.example, lesson.contrast);
+    assert.notEqual(lesson.ipa, lesson.alternate);
+  }
+  assert.equal(phoneLesson('constructor'), null);
+  assert.equal(phoneLesson('TH').ipa, 'θ');
+  assert.equal(phoneLesson('DH').ipa, 'ð');
+  assert.equal(phoneLesson('NG').ipa, 'ŋ');
 });

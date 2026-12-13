@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 import re
 
 from .comparison import _recorded_model
-from .progress import _practice_items, _segment_for, recommended_practice
+from .progress import _practice_items, _same_word, _segment_for, recommended_practice
 from .text import retry_segment_spans
 
 
@@ -17,7 +17,8 @@ def _outcome(first, retries, item):
                 or not (retry["start_offset"] <= start < end <= retry["end_offset"])):
             continue
         result = {"retry_id": retry["attempt_id"], "change": "unconfirmed"}
-        if (not _recorded_model(first) or _recorded_model(first) != _recorded_model(retry)
+        if (any(f.get("user_disputed") and _same_word(item, f) for f in retry.get("findings") or [])
+                or not _recorded_model(first) or _recorded_model(first) != _recorded_model(retry)
                 or first.get("assessment_version") is None
                 or first["assessment_version"] != retry.get("assessment_version")
                 or retry.get("findings_version", 1) < first.get("findings_version", 1)
