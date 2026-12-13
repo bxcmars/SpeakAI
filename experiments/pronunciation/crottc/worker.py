@@ -108,12 +108,28 @@ class CrottcProvider:
         return row
 
 
+def select_ids(cases, mode, include_whole=False):
+    if mode == "public":
+        return [key for key, r in cases.items() if r["reference"]]
+    ids = [k for k in ("P01", "P02", "P03", "P04", "P06") if k in cases]
+    if mode == "quick":
+        return (ids or [k for k in cases if k != "P05"])[:1]
+    ids.extend(k for k in cases if k.startswith("P05-"))
+    if mode == "all":
+        ids.extend(k for k in cases if k not in ids and k != "P05")
+    if include_whole and "P05" in cases:
+        ids.append("P05")
+    return ids
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("device", choices=("cpu", "cuda:0"))
     parser.add_argument("run", help="New output stem under local/reports/pronunciada/E032")
     parser.add_argument("--set", choices=("quick", "bench", "public", "all"), default="quick")
     parser.add_argument("--frames-only", action="store_true", help="Exploratory latency probe only")
+    parser.add_argument("--include-whole", action="store_true",
+                        help="Also run unwindowed P05. May require over an hour and exhaust GPU memory.")
     args = parser.parse_args()
     if not args.run.replace("-", "").isalnum():
         parser.error("Use a simple run name")
@@ -121,6 +137,10 @@ def main():
     folder = OUT.resolve()
     dest = folder / (args.run + ".jsonl")
     manifest = json.loads((folder / "inputs.json").read_text(encoding="utf-8"))
+    cases = {r["id"]: r for r in manifest}
+    ids = select_ids(cases, args.set, args.include_whole)
+    if not ids or len(cases) != len(manifest):
+        parser.error("Empty selection or duplicate input ID")
     bundle = ROOT.resolve()
     offline()
     verify()
@@ -150,20 +170,6 @@ def main():
                 load_gpu_bytes=torch.cuda.max_memory_allocated() if cuda else None,
                 labels=provider.labels, offline=True, frames_only=args.frames_only)
     print(json.dumps(meta), flush=True)
-    cases = {r["id"]: r for r in manifest}
-    ids = [k for k in ("P01", "P02", "P03", "P04", "P06") if k in cases]
-    if not ids:
-        ids = [next(iter(cases))]
-    if args.set == "public":
-        ids = [key for key, r in cases.items() if r["reference"]]
-    elif args.set == "quick":
-        ids = ids[:1]
-    else:
-        ids += [k for k in cases if k.startswith("P05-")]
-        if args.set == "all":
-            ids += [k for k in cases if k not in ids and k != "P05"]
-        if "P05" in cases:
-            ids.append("P05")
     with dest.open("x", encoding="utf-8") as output:
         for index, key in enumerate(ids):
             source = cases[key]

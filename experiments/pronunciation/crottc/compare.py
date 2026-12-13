@@ -155,8 +155,11 @@ def group_report(rows):
 
 
 def validate(inputs, results, device, frames_only=False):
+    # Whole P05 is an independent stress test. Every window and public case is mandatory.
+    if "P05" not in results:
+        inputs = [r for r in inputs if not (r["id"] == "P05" and r.get("speaker") == "local")]
     keys = {r["id"]: r["sha256"] for r in inputs}
-    if len(keys) != len(inputs) or results.keys() != keys.keys():
+    if not keys or len(keys) != len(inputs) or results.keys() != keys.keys():
         raise ValueError("Trial incomplete or duplicate")
     meta = next(iter(results.values()))["meta"]
     if (not meta["offline"] or meta["revision"] != REVISION or meta["device"] != device
@@ -205,13 +208,17 @@ def evaluate(run, cpu_public=None):
     raw = read_rows(run)
     manifest = json.loads((OUTPUT / "inputs.json").read_text(encoding="utf-8"))
     validate(manifest, raw, "cuda:0")
+    if "P05" in raw:
+        whole = {"status": "failed" if raw["P05"].get("failed") else "returned"}
+    else:
+        whole = {"status": "not_measured"}
     public = [{k: r[k] for k in ("id", "speaker", "reference", "sha256")} for r in manifest if r["reference"]]
     if sha256(json.dumps(public, sort_keys=True).encode()).hexdigest() != PUBLIC_INPUTS:
         raise ValueError("Frozen public inputs changed")
     trials = list(cases())
     if {r["id"]: r["speaker"] for r in trials} != {r["id"]: r["speaker"] for r in public}:
         raise ValueError("Baseline cases or speakers changed")
-    data = {}
+    data = {"whole_gpu": whole}
     for path in ("main", "ctc"):
         results = [evaluate_case(r, raw[r["id"]] if path == "main" else ctc_result(raw[r["id"]]))
                    for r in trials]
@@ -246,23 +253,35 @@ if __name__ == "__main__":
     parser.add_argument("--run", default="gpu-full")
     parser.add_argument("--cpu", help="Optional serial P01–P06 benchmark stem")
     parser.add_argument("--cpu-public", help="Optional independent CPU decoding of all public recordings")
-    parser.add_argument("--frames", nargs=2, metavar=("GPU", "CPU"), help="Extra frame-only run stems")
+    parser.add_argument("--cpu-frames", help="Optional CPU frame-only run stem")
+    parser.add_argument("--gpu-frames", help="Optional CUDA frame-only run stem")
+    parser.add_argument("--stopped-whole", action="store_true", help="Verify and include the local P05 stop receipt")
     args = parser.parse_args()
-    if args.frames and not args.cpu:
+    if (args.cpu_frames or args.gpu_frames) and not args.cpu:
         parser.error("Supply --cpu to validate the additional frame runs")
-    for stem in (args.run, args.cpu, args.cpu_public, *(args.frames or [])):
+    for stem in (args.run, args.cpu, args.cpu_public, args.cpu_frames, args.gpu_frames):
         if stem is not None and not stem.replace("-", "").isalnum():
             parser.error("Use a simple run name")
     path = OUTPUT / (args.run + ".jsonl")
     cpu_public = OUTPUT / (args.cpu_public + ".jsonl") if args.cpu_public else None
     data = evaluate(path, cpu_public)
+    if args.stopped_whole:
+        evidence = OUTPUT.parents[2] / "evidence/E032-P05-stop.json"
+        stop = json.loads(evidence.read_text(encoding="utf-8-sig"))
+        if (data["whole_gpu"]["status"] != "not_measured" or stop["case_id"] != "P05"
+                or stop["status"] != "performance_failure" or not stop["process_exit_confirmed"]
+                or stop["gpu_sha256"] != data["inputs"][path.name] or stop["device"] != "cuda:0"):
+            raise ValueError("Stop receipt does not match this run")
+        data["whole_gpu"] = stop
+        data["inputs"][evidence.name] = digest(evidence)
     if args.cpu:
         from .performance import benchmarks
 
         cpu = OUTPUT / (args.cpu + ".jsonl")
-        probes = [OUTPUT / (stem + ".jsonl") for stem in args.frames or []]
+        probes = {device: OUTPUT / (stem + ".jsonl")
+                  for device, stem in (("cpu", args.cpu_frames), ("cuda:0", args.gpu_frames)) if stem}
         data["performance"] = benchmarks(path, cpu, probes, cpu_public)
-        data["inputs"].update({p.name: digest(p) for p in probes})
+        data["inputs"].update({p.name: digest(p) for p in probes.values()})
         data["inputs"][cpu.name] = digest(cpu)
     output = OUTPUT / (args.run + "-summary")
     output.with_suffix(".json").write_text(json.dumps(data, indent=2, allow_nan=False), encoding="utf-8")

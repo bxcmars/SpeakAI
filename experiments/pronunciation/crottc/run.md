@@ -69,7 +69,7 @@ git -C $db status -sb
 
 ## 4．准备输入和运行
 
-以下命令用于有六条录音的开发机。公开数据复现时从第一条 inputs 命令去掉 `--private`，只运行 gpu-full 和不带 `--cpu`、`--frames` 的 compare，得到同一批公开指标。
+以下命令用于有六条录音的开发机。公开数据复现时从第一条 inputs 命令去掉 `--private`，只执行 gpu-full、cpu-public 和 `python -B -m experiments.pronunciation.crottc.compare --run gpu-full --cpu-public cpu-public`。所有常用入口均跳过未分窗的 P05。
 
 ```powershell
 $env:HF_HUB_OFFLINE = '1'
@@ -80,17 +80,17 @@ if ($LASTEXITCODE) { throw '请检查已有回执或输入清单' }
 Remove-Item Env:PYTHONPATH
 & $py -B -m experiments.pronunciation.crottc.worker cuda:0 gpu-full --set all
 if ($LASTEXITCODE) { throw '请核对 GPU 推理日志' }
-& $py -B -m experiments.pronunciation.crottc.worker cpu cpu-full --set bench
+& $py -B -m experiments.pronunciation.crottc.worker cpu cpu-bench --set bench
 if ($LASTEXITCODE) { throw '请核对 CPU 推理日志' }
 & $py -B -m experiments.pronunciation.crottc.worker cpu cpu-public --set public
 & $py -B -m experiments.pronunciation.crottc.probe
 & $py -B -m experiments.pronunciation.crottc.worker cpu cpu-frames --set all --frames-only
-& $py -B -m experiments.pronunciation.crottc.worker cuda:0 gpu-frames --set all --frames-only
-python -B -m experiments.pronunciation.crottc.compare --run gpu-full --cpu cpu-full --cpu-public cpu-public --frames gpu-frames cpu-frames
+python -B -m experiments.pronunciation.crottc.compare --run gpu-full --cpu cpu-bench --cpu-public cpu-public --cpu-frames cpu-frames
 ```
 
 - 主环境准备 206 个公开输入并用 Pronunciada 1.3.0 FP16、strictness 0.5、CPU 两线程重算。添加 private 后总数 223，包含六条已有录音和 11 次 P05 窗口调用。离线 worker 使用四个 CPU 线程、单条处理。CPU 强制 FP32，CUDA 使用作者默认配置，未另做量化或更换模型。
-- 只做安装自检可运行 `& $py -B -m experiments.pronunciation.crottc.worker cpu smoke --set quick`。完整推理会耗时，尤其是最后的 P05。运行时按行刷新 JSONL。CPU bench 为 17 条，GPU all 为 223 条。单条异常会记录失败类型，首条失败、输入变化或错误缓存直接停止。主试验与仅帧速度探针不能互相替代。
+- 只做安装自检可运行 `& $py -B -m experiments.pronunciation.crottc.worker cpu smoke --set quick`。运行时按行刷新 JSONL。CPU bench 为 16 条，GPU all 为 222 条。准备的 223 个输入中 P05 整段只保留用于溯源。单条异常记录失败类型，首条失败、输入变化或错误缓存直接停止。主试验与仅帧速度探针不能互相替代。
+- 本次 P05 整段 CUDA 联合解码已手动停止，记为性能失败。不要重跑。复核原始数据时，只在上述 compare 命令末尾追加 `--stopped-whole`，读取 `local/evidence/E032-P05-stop.json` 并核对 GPU 回执 SHA-256。其他批次不沿用这次的停止记录。CPU 窗口取自 cpu-bench，未采集帧时刻。原 cpu-frames 有一条额外整段帧探针，不能代替联合解码。设备测试部分时段有其他本机任务，耗时用于评估可用性。
 - 结果在 `local/reports/pronunciada/E032`。模型原始回执以新建方式写入，重跑 worker 请换输出名。已有完整回执时只运行 compare。重新准备另一组输入前，先将整轮本地回执另行归档，避免混用不同样本。compare 检查样本、设备、解码一致性、模型修订、策略和历史结果。只在本机输出 `gpu-full-summary.json` 和两种解码的逐条审计日志。
 - 原始回执与重跑时间可能因设备调度、文件缓存不同而变化。模型加载、输入时长、峰值和解码分别报告。不同设备可能输出不同序列，不能要求 CPU 与 CUDA 逐音素相同。
 
@@ -107,4 +107,4 @@ git check-ignore -v -- local/audio/attempt.wav local/models/model.onnx
 git rev-parse HEAD
 ```
 
-页面复测沿用 [E031 常规入口的 Edge 命令](../pronunciada-reading-review.md)，读取本地原声和原有缓存。前端、服务路由、数据库和产品配置保持原样。
+页面复测沿用 [E031 常规入口的 Edge 命令](../pronunciada-reading-review.md)，省去 P05 路径读取并保持 `$env:SPEAKAI_ACCEPTANCE_LONG_WAV = $null`。前端、服务路由、数据库和产品配置保持原样。

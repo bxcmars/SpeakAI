@@ -16,7 +16,7 @@ from experiments.pronunciation.crottc.compare import (
     audit_status, bootstrap, compare_devices, confusion, ctc_result, gates, group_report,
     summary, timing, validate,
 )
-from experiments.pronunciation.crottc.worker import block_network, extract_peaks
+from experiments.pronunciation.crottc.worker import block_network, extract_peaks, select_ids
 from server.pronunciation import _edit_paths
 
 
@@ -187,6 +187,24 @@ class CrottcStudy(unittest.TestCase):
         for event in ("socket.connect", "socket.sendto", "socket.getaddrinfo"):
             with self.assertRaises(PermissionError):
                 block_network(event, ())
+
+    def test_whole_article_is_never_scheduled_by_default(self):
+        cases = {k: {"reference": None} for k in ("P05", "P01", "P05-00", "P05-03")}
+        cases["sample"] = {"reference": "text"}
+        for mode in ("all", "bench", "quick", "public"):
+            self.assertNotIn("P05", select_ids(cases, mode))
+        self.assertEqual(select_ids(cases, "all"), ["P01", "P05-00", "P05-03", "sample"])
+        self.assertEqual(select_ids(cases, "bench"), ["P01", "P05-00", "P05-03"])
+        self.assertEqual(select_ids(cases, "public"), ["sample"])
+
+    def test_stopped_whole_is_not_permission_to_drop_a_window(self):
+        rows = [dict(id=k, sha256=k, speaker="local") for k in ("P05", "P05-00", "P05-01")]
+        meta = dict(offline=True, revision=bundle.REVISION, device="cpu", labels=["K"])
+        result = {r["id"]: dict(r, meta=meta, sequence="K", tokens=[0]) for r in rows[1:]}
+        self.assertEqual(validate(rows, result, "cpu"), meta)
+        del result["P05-01"]
+        with self.assertRaises(ValueError):
+            validate(rows, result, "cpu")
 
 
 if __name__ == "__main__":
