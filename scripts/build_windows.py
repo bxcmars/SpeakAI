@@ -59,7 +59,7 @@ def build(bundle, wheels):
     verify(ROOT, assets)
     tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "server", "web/app", "web/recording-check"],
                                       cwd=ROOT).decode("utf-8").split("\0")
-    sources = [ROOT / "scripts/windows_app.py", *(ROOT / asset for asset in assets)]
+    sources = [ROOT / "scripts/windows_app.py", ROOT / "scripts/local_service.py", *(ROOT / asset for asset in assets)]
     for name in tracked:
         path = Path(name)
         if ((path.parent == Path("server") and path.suffix == ".py")
@@ -71,7 +71,7 @@ def build(bundle, wheels):
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, dest)
     runtime(bundle, wheels)
-    for command, mode in [("Check.cmd", "--check"), ("Start.cmd", "")]:
+    for command, mode in [("Check.cmd", "--check"), ("Start.cmd", "start"), ("Stop.cmd", "stop"), ("Restart.cmd", "restart")]:
         (bundle / command).write_text(launcher(mode), encoding="ascii", newline="\r\n")
     checksums = {}
     for path in sorted(bundle.rglob("*")):

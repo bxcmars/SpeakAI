@@ -1,10 +1,16 @@
 # 本机服务
 
+日常使用固定项目目录里的 SpeakAI.cmd。开发者在干净的已验收提交中使用 SpeakAI 环境执行以下命令，参数填写正式项目根目录。它将已提交的应用文件复制到该项目 local/releases 下，更新 local/runtime/current.txt 并重启 8765。启动失败时恢复原版本指针。不得把实验分支直接作为日常入口。
+
+```powershell
+python -B -m scripts.activate_local D:\Homework\SpeakAI
+```
+
 ## Windows 本机离线包
 
 1. 在本机 PowerShell 运行 `Get-FileHash -Algorithm SHA256 .\SpeakAI-Windows-x64.zip`，与随包提供的 `.zip.sha256` 对照。校验一致后，把整个压缩包解压到有写入权限的短路径。避免覆盖旧目录，练习数据保存在解压目录的 `local` 下。
 2. 双击 `Check.cmd`。先校验运行时和模型文件，再用临时数据库及合成短句检查示范、转写、首读重读关联、音素证据和 Pronunciada 离线推理。末行应有 `PASS`。若提示文件缺失或 SHA-256 不符，请从已校验的原包重新解压。自检不会将合成录音写入学习记录，也不能替代真人麦克风验收。
-3. 双击 `Start.cmd` 打开本机训练页。如浏览器没有自动打开，请访问 `http://127.0.0.1:8765/app/`。关闭服务窗口即可停止。端口占用时可在解压目录运行 `.\runtime\python.exe -B -s -m scripts.windows_app --port 8766`。
+3. 双击 `Start.cmd` 打开本机训练页。如浏览器没有自动打开，请访问 `http://127.0.0.1:8765/app/`。使用 Stop.cmd 停止或 Restart.cmd 重启。端口占用时请先检查原服务。
 4. 用 Edge 允许麦克风，保存一篇单句文章，听示范、首读并按需获取学习参考，再重读同一句。确认记录可重新打开，播放时能听到两次原声。没有参考分时查看页面说明。
 
 ### 在开发机离线构建
@@ -32,11 +38,11 @@ conda activate SpeakAI
 Invoke-RestMethod 'http://127.0.0.1:8765/api/health'
 ```
 
-数据库默认位于 `local/db/speakai.sqlite3`。启动前可设置 `SPEAKAI_DB_PATH` 使用另一数据库，例如本地测试文件。打开 PowerShell 后可用 `-Port` 参数选择端口。
+双击 SpeakAI.cmd，选择 1 启动并打开、2 停止、3 重启、4 查看状态。也可执行 SpeakAI.cmd start、stop、restart 或 status。固定使用项目 local 下的 db/speakai.sqlite3、audio 和 models。重复启动复用现有服务，端口冲突时拒绝切换。日志位于 local/runtime/server.log。
 
 ## 正式网页
 
-启动后，用 Edge 打开 [SpeakAI](http://127.0.0.1:8765/)，根地址会自动跳转到正式网页。网页由同一个本机服务直接提供，打开后可以在「朗读训练」「文章库」「学习记录」之间切换。使用 `-Port` 启动时，请把地址里的 `8765` 换成实际端口。前端文件在 `web/app/`，运行时使用浏览器原生模块，无需安装 npm 包或执行单独的构建。原来的[录音验收页](http://127.0.0.1:8765/recording-check/)可继续用来对照测试。
+启动后，用 Edge 打开 [SpeakAI](http://127.0.0.1:8765/)，根地址会自动跳转到正式网页。网页由同一个本机服务直接提供，打开后可以在「朗读训练」「文章库」「学习记录」之间切换。前端文件在 `web/app/`，运行时使用浏览器原生模块，无需安装 npm 包或执行单独的构建。原来的[录音验收页](http://127.0.0.1:8765/recording-check/)可继续用来对照测试。
 
 1. **文章库。** 点击「导入文章」，选择 UTF-8 TXT、DOCX 或文本型 PDF 后提取并校对，也可以直接粘贴正文。再次编辑会保存为新版本，旧报告继续使用录音当时的原文。卡片右上角的「删除文章」将文章移入「已删除」，点击「恢复文章」即可重新练习。已保存的录音和报告仍可从「学习记录」访问。收藏保存在当前浏览器和端口的站点数据中。
 2. **朗读训练。** 选择美式或英式示范，以及句段、段落、全文或单词。段落和全文会逐句续播，可以直接切换到其中一句。录完先试听，再提交评测。报告按转写对齐提示疑似漏读、替换、重复和增读。点击提示的播放图标核对对应原声，点击「重读所在句」录制关联到首读的重读。麦克风无法读取时，先检查 Edge 地址栏权限和 Windows「系统 → 声音 → 输入」。
@@ -174,7 +180,7 @@ python -B -m unittest discover -s tests -p 'test_article*.py'
 
 ## 按句播放示范音
 
-本机 `SpeakAI` 环境使用 `requirements.txt` 中的 Kokoro ONNX。确认项目下的 `local/models/tts/kokoro/` 已有 `kokoro-v1.0.onnx` 和 `voices-v1.0.bin`。服务按需在 CPU 加载本机文件。示范提供美式 `af_heart` 和英式 `bf_emma`，初始为美式和 `1.0×`。首次生成后将 WAV 缓存在 `local/audio/demo/`。如需另用一个本机数据目录，启动前设置 `SPEAKAI_LOCAL_DIR`，模型、示范缓存和默认数据库都相对于该目录。
+本机 `SpeakAI` 环境使用 `requirements.txt` 中的 Kokoro ONNX。确认项目下的 `local/models/tts/kokoro/` 已有 `kokoro-v1.0.onnx` 和 `voices-v1.0.bin`。服务按需在 CPU 加载本机文件。示范提供美式 `af_heart` 和英式 `bf_emma`，初始为美式和 `1.0×`。首次生成后将 WAV 缓存在 `local/audio/demo/`。统一入口始终使用项目的 local 目录，测试数据由独立验收脚本指定。
 
 先按本页的 Windows 启动步骤运行服务，再在第二个 PowerShell 中保存短文并选出首句。
 

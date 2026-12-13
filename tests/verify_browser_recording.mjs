@@ -61,7 +61,7 @@ function stop(child) {
 const port = await freePort();
 const base = `http://127.0.0.1:${port}`;
 async function startServer(label) {
-  const child = launch(shell, ['-NoProfile', '-File', join(root, 'scripts/start-local.ps1'), '-Port', String(port)],
+  const child = launch(shell, ['-NoProfile', '-File', join(root, 'tests/start-fixture.ps1'), '-Port', String(port)],
     `${label}.log`, {
       ...process.env, SPEAKAI_LOCAL_DIR: data, SPEAKAI_DB_PATH: database, PYTHONIOENCODING: 'utf-8',
       SPEAKAI_ASR_ENGINE: 'faster-whisper', SPEAKAI_ASR_MODEL: join(data, 'models/asr/faster-whisper-base.en'),

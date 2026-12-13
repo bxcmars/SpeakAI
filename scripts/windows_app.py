@@ -72,7 +72,7 @@ def self_test(directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("action", nargs="?", choices=("start", "stop", "restart", "status"), default="start")
     options = parser.parse_args()
     os.chdir(ROOT)
     for key in list(os.environ):
@@ -97,17 +97,11 @@ def main():
             self_test(Path(folder))
         print(f"PASS  Offline self-test ({perf_counter() - started:.1f}s)")
         return
-    import uvicorn
-    import webbrowser
-    from server.main import app
-
-    class LocalServer(uvicorn.Server):
-        async def startup(self, sockets=None):
-            await super().startup(sockets)
-            if self.started:
-                webbrowser.open(f"http://127.0.0.1:{options.port}/")
-
-    LocalServer(uvicorn.Config(app, host="127.0.0.1", port=options.port)).run()
+    from .local_service import manage, URL
+    manage(options.action, ROOT / "local")
+    if options.action == "start":
+        import webbrowser
+        webbrowser.open(URL)
 
 
 if __name__ == "__main__":
