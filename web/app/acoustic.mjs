@@ -76,6 +76,7 @@ function renderScores(container, result) {
     Number.isFinite(value) && value >= 0 && value <= 100
     && scores.basis?.[key]?.source === 'independent_human_ratings'
     && !Object.hasOwn(axisMessages, axisReasons?.[key])) : [];
+  const abilities = metrics.filter(([key]) => key !== 'overall');
   if (!metrics.length) {
     const message = Object.hasOwn(scoreMessages, result.score_reason) ? scoreMessages[result.score_reason]
       : '本次录音暂无经过校准的发音分数。';
@@ -88,7 +89,7 @@ function renderScores(container, result) {
   } else {
     if (result.score_scope === 'short_sentence') container.append(el('p', 'muted', '本次分数采用短句朗读校准。'));
     if (result.score_scope === 'article') container.append(el('p', 'muted', '本次分数采用整篇朗读校准。'));
-    if (metrics.length >= minimumRadarAxes) container.append(abilityChart(metrics));
+    if (abilities.length >= minimumRadarAxes) container.append(abilityChart(abilities));
     const list = el('dl', 'score-grid');
     for (const [key, value] of metrics) {
       const cell = el('div', 'score-cell');
@@ -96,13 +97,13 @@ function renderScores(container, result) {
       list.append(cell);
     }
     container.append(list);
-    if (metrics.length < minimumRadarAxes) container.append(el('p', 'muted', '雷达图需要至少 ' + minimumRadarAxes + ' 项可评分维度。'));
+    if (abilities.length < minimumRadarAxes) container.append(el('p', 'muted', '雷达图需要至少 ' + minimumRadarAxes + ' 项可评分维度。'));
   }
   for (const [reason, message] of Object.entries(axisMessages)) {
     const names = axes.filter(([key]) => axisReasons?.[key] === reason).map(([key]) => labels[key]);
     if (names.length) container.append(el('p', 'muted', names.join('、') + message));
   }
-  return metrics.length;
+  return abilities.length;
 }
 
 function renderMeasurements(container, report) {

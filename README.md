@@ -46,6 +46,8 @@ SpeakAI 是面向英语学习者的本地文章朗读教练。学生导入自己
 
 正式网页已接通文章库、朗读训练、学习记录和示范音逐词高亮。本机 Windows 已实际断开外网，使用 R02、R08 作为 Edge 模拟麦克风输入跑通一轮新练习，并在断网期间重启、核对两轮回放。正式页的实体麦克风与同学电脑部署仍待复现。[正式网页运行说明](server/README.md#正式网页) · [前端验收](design-qa.md)
 
+Pronunciada 1.3.0 FP16 可随本机首读和重练运行影子模式。正式报告按原有入口生成，影子回执写入 `local/reports/pronunciada/shadow/`。公开标注用于模型验证，程序化异常用于功能回归。开发者仅需一次完成六条端到端真人录音。[模型准备与影子模式](server/README.md#pronunciada-影子评测) · [六条真人验收](experiments/pronunciation/pronunciada-acceptance/README.md) · [影子评测记录](experiments/pronunciation/pronunciada-shadow-results.md)
+
 | 项目 | 验证状态 |
 | --- | --- |
 | 环境与依赖 | `SpeakAI` 使用 Python 3.12.16。`pip check` 通过，Kokoro ONNX 0.6.1 和 Piper TTS 1.8.0 均可导入，ONNX Runtime 可使用 CPU。 |

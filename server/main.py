@@ -22,6 +22,7 @@ from .demo import DEFAULT_DEMO_VOICE, DemoUnavailable, DemoVoice
 from .imports import MAX_IMPORT_BYTES, ArticleImportError, preview_document
 from .progress import progress_series, recommended_practice
 from .pronunciation_calibration import ARTICLE_SCORE_SCOPE, SHORT_SENTENCE_SCOPE
+from .pronunciada_shadow import ShadowQueue
 from .reading import ReadingAttempts, SentenceRetry, demo_word_timings
 from .speech import SpeechProviders, configured_providers
 from .storage import ArticleDeleted, ArticleStore
@@ -124,11 +125,24 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
     providers = providers or configured_providers(local_directory, os.environ)
     demo_audio = providers.demo
     attempts = ReadingAttempts(local_directory, providers.asr, providers.pauses)
+    shadow_enabled = os.environ.get("SPEAKAI_PRONUNCIADA_SHADOW") == "1"
+    shadow_cache = Path(os.environ.get("SPEAKAI_PRONUNCIADA_CACHE", local_directory / "models" / "pronunciada"))
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         application.state.articles = ArticleStore(database_path)
-        yield
+        shadow = ShadowQueue(local_directory, shadow_cache) if shadow_enabled else None
+        application.state.shadow = shadow
+        try:
+            if shadow is not None:
+                try:
+                    await run_in_threadpool(shadow.resume, application.state.articles, attempts)
+                except Exception:
+                    _LOGGER.exception("Could not resume queued shadow work")
+            yield
+        finally:
+            if shadow is not None:
+                await run_in_threadpool(shadow.close)
 
     api = FastAPI(title="SpeakAI", lifespan=lifespan, docs_url=None, redoc_url=None)
     web_directory = Path(__file__).resolve().parents[1] / "web"
@@ -309,7 +323,7 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         if version.get("deleted"):
             raise HTTPException(409, "请先恢复这篇文章，再继续录音。")
         try:
-            return await run_in_threadpool(attempts.create, store, version, file.file, retry=retry)
+            report = await run_in_threadpool(attempts.create, store, version, file.file, retry=retry)
         except ArticleDeleted as error:
             raise HTTPException(409, str(error)) from error
         except RecordingError as error:
@@ -323,6 +337,13 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             _LOGGER.exception("Could not save reading for article %s version %s",
                               version["article_id"], version["version_id"])
             raise HTTPException(500, "处理录音失败。请查看本机服务日志后重试。") from error
+        shadow = api.state.shadow
+        if shadow is not None:
+            try:
+                await run_in_threadpool(shadow.submit, attempts.audio_path(report["attempt_id"]), version["body"], report)
+            except Exception:
+                _LOGGER.exception("Could not queue shadow evaluation for attempt %s", report["attempt_id"])
+        return report
 
     @api.post("/api/attempts", status_code=201)
     async def create_attempt(request: Request, store: Store) -> dict:
