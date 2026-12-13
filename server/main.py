@@ -21,6 +21,7 @@ from .comparison import compare_readings
 from .demo import DEFAULT_DEMO_VOICE, DemoUnavailable, DemoVoice
 from .imports import MAX_IMPORT_BYTES, ArticleImportError, preview_document
 from .progress import progress_series, recommended_practice
+from .pronunciation_calibration import ARTICLE_SCORE_SCOPE, SHORT_SENTENCE_SCOPE
 from .reading import ReadingAttempts, SentenceRetry, demo_word_timings
 from .speech import SpeechProviders, configured_providers
 from .storage import ArticleDeleted, ArticleStore
@@ -217,7 +218,9 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             report = json.loads(raw)
             readings.append(report)
             if pronunciation is not None:
-                acoustic[report["attempt_id"]] = json.loads(pronunciation)
+                analysis = json.loads(pronunciation)
+                if analysis.get("scores") is not None:
+                    acoustic[report["attempt_id"]] = _current_pronunciation(report, analysis)
         queue = []
         if readings and not article.get("deleted"):
             first = readings[0]
@@ -340,11 +343,25 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
 
         return PronunciationAnalyzer(local_directory)
 
+    def _current_pronunciation(report: dict, result: dict) -> dict:
+        scope = SHORT_SENTENCE_SCOPE if report.get("scope") == "sentence" else ARTICLE_SCORE_SCOPE
+        pipeline, features = result.get("calibration_pipeline"), result.get("calibration_features")
+        if result.get("score_scope") == scope and isinstance(pipeline, str) and isinstance(features, dict) and features:
+            updated = result | {"scores": None, "score_status": "unavailable", "score_axis_reasons": {}}
+            _pronunciation_analyzer()._apply_calibration(updated, scope, pipeline, features)
+            return updated
+        if result.get("scores") is not None:
+            return result | {"scores": None, "score_scope": scope, "score_status": "unavailable",
+                             "score_reason": "calibration_mismatch"}
+        return result
+
     @api.get("/api/attempts/{attempt_id}/pronunciation")
     def saved_pronunciation(attempt_id: str, store: Store) -> dict:
-        get_attempt(attempt_id, store)
+        report = get_attempt(attempt_id, store)
         raw = store.get_pronunciation(attempt_id)
-        return json.loads(raw) if raw is not None else {"status": "not_analyzed", "phones": [], "scores": None}
+        if raw is None:
+            return {"status": "not_analyzed", "phones": [], "scores": None}
+        return _current_pronunciation(report, json.loads(raw))
 
     @api.post("/api/attempts/{attempt_id}/pronunciation")
     def analyze_pronunciation(attempt_id: str, store: Store) -> dict:

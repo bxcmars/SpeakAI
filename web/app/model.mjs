@@ -1,13 +1,16 @@
 export function parseRoute(hash) {
   const [section, query] = hash.slice(1).split('?');
   const params = new URLSearchParams(query);
-  const value = params.get('segment');
-  const segment = value != null && /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : null;
+  const id = key => {
+    const value = params.get(key);
+    return value != null && /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : null;
+  };
   return {
     page: ['library', 'records'].includes(section) ? section : 'training',
     article: params.get('article'),
     attempt: params.get('attempt'),
-    segment,
+    segment: id('segment'),
+    sentence: id('sentence'),
   };
 }
 

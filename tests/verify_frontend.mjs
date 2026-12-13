@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const [shell, edge, firstFile, retryFile] = process.argv.slice(2).map(path => resolve(path));
-if (!retryFile) throw new Error('Usage: node tests/verify_frontend.mjs <pwsh> <Edge> <R02.wav> <R08.wav>');
+const args = process.argv.slice(2);
+const officialOnly = args.includes('--only-official');
+const [shell, edge, firstFile, retryFile, shortManifest] = args.filter(arg => arg !== '--only-official').map(path => resolve(path));
+if (!retryFile || (officialOnly && !shortManifest)) {
+  throw new Error('Usage: node tests/verify_frontend.mjs <pwsh> <Edge> <R02.wav> <R08.wav> [SpeechOcean762 manifest] [--only-official]');
+}
 
 const root = process.cwd();
 const evidence = join(root, 'local', 'cache', 'app', 'frontend-' + Date.now());
@@ -16,6 +20,13 @@ const phoneModels = join(root, 'local/models/pronunciation');
 if (existsSync(join(phoneModels, 'ctc/hubert-base-phoneme-en-onnx/hubert_phoneme_int8.onnx'))) {
   mkdirSync(join(data, 'models'));
   symlinkSync(phoneModels, join(data, 'models', 'pronunciation'), 'junction');
+}
+const shortCalibration = join(root, 'local/data/pronunciation/short-sentence-calibration.json');
+const shortRelease = shortManifest && existsSync(shortCalibration) ? JSON.parse(readFileSync(shortCalibration, 'utf8')) : null;
+if (shortRelease) {
+  const calibrationDirectory = join(data, 'data', 'pronunciation');
+  mkdirSync(calibrationDirectory, { recursive: true });
+  copyFileSync(shortCalibration, join(calibrationDirectory, 'short-sentence-calibration.json'));
 }
 
 const socket = createServer();
@@ -189,6 +200,117 @@ async function saveExample(title, body) {
   });
   assert.equal(response.status, 201);
   return response.json();
+}
+
+async function verifyShortSentenceScoring() {
+  const recordings = JSON.parse(readFileSync(shortManifest, 'utf8')).recordings.filter(record => record.split === 'train');
+  const wordCount = record => record.reference.trim().split(/\s+/).length;
+  const calibrationAxes = Object.keys(shortRelease?.models ?? {});
+  const meanAccuracy = record => record.ratings.reduce((sum, rating) => sum + (rating.pronunciation_accuracy || 0), 0) / record.ratings.length;
+
+  async function analyze(record) {
+    const audio = resolve(dirname(shortManifest), record.wav);
+    const reference = /[.!?]$/.test(record.reference) ? record.reference : record.reference + '.';
+    const article = await saveExample('SpeechOcean762 acceptance', reference + '\n\nTry one more time.');
+    const sentence = article.segments.find(segment => segment.kind === 'sentence');
+    const upload = new FormData();
+    upload.set('file', new Blob([readFileSync(audio)], { type: 'audio/wav' }), 'official-example.wav');
+    upload.set('article_id', article.article_id);
+    upload.set('version_id', article.version_id);
+    const first = await fetch(base + '/api/attempts', { method: 'POST', body: upload });
+    if (first.status === 422) return null;
+    assert.equal(first.status, 201);
+    const { attempt_id: firstId } = await first.json();
+    upload.delete('article_id');
+    upload.delete('version_id');
+    upload.set('sentence_id', sentence.id);
+    const retry = await fetch(base + '/api/attempts/' + firstId + '/retries', { method: 'POST', body: upload });
+    assert.equal(retry.status, 201);
+    const { attempt_id: id } = await retry.json();
+    const response = await fetch(base + '/api/attempts/' + id + '/pronunciation', { method: 'POST' });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.score_scope, 'short_sentence');
+    return { id, firstId, audio, result, utterance: record.id };
+  }
+
+  let fallback;
+  for (const record of recordings.filter(item => wordCount(item) < 5).slice(0, 8)) {
+    const analysis = await analyze(record);
+    if (analysis && !analysis.result.scores && analysis.result.phones?.length) { fallback = analysis; break; }
+  }
+  assert.ok(fallback, 'real short recording showing the evidence fallback');
+  const baseline = await fetch(base + '/api/attempts/' + fallback.firstId + '/pronunciation', { method: 'POST' });
+  assert.equal(baseline.status, 200);
+  const wholeArticle = await baseline.json();
+  assert.equal(wholeArticle.score_scope, 'article');
+  assert.equal(wholeArticle.scores, null);
+
+  let scored;
+  let missingCalibration;
+  if (calibrationAxes.length) {
+    const candidates = recordings.filter(record => wordCount(record) >= 6 && wordCount(record) <= 14)
+      .sort((left, right) => meanAccuracy(right) - meanAccuracy(left));
+    for (const record of candidates.slice(0, 40)) {
+      const analysis = await analyze(record);
+      if (analysis?.result.scores && (!scored || Object.keys(analysis.result.scores.basis).length > Object.keys(scored.result.scores.basis).length)) {
+        scored = analysis;
+        if (Object.keys(scored.result.scores.basis).length === calibrationAxes.length) break;
+      }
+    }
+    assert.ok(scored, 'at least one saved recording can display enabled scores');
+  } else {
+    const supported = recordings.find(record => record.id === '013090179');
+    if (supported) {
+      missingCalibration = await analyze(supported);
+      assert.equal(missingCalibration?.result.score_reason, 'short_sentence_calibration_required');
+      assert.equal(missingCalibration.result.scores, null);
+    }
+  }
+
+  return browser('official-short-sentence', fallback.audio, async page => {
+    await page.viewport(1440, 900);
+    await page.waitFor('.article-card');
+    for (const [label, analysis] of [['fallback', fallback], ['without-calibration', missingCalibration], ['validated', scored]]) {
+      if (!analysis) continue;
+      await page.evaluate('location.hash = ' + JSON.stringify('#training?attempt=' + analysis.id));
+      await until(() => page.evaluate('document.querySelector(".report-content select")?.value === '
+        + JSON.stringify(analysis.id)), 'selected official short-sentence report');
+      await page.waitFor('.acoustic-panel .acoustic-results p');
+      const metrics = Object.keys(analysis.result.scores?.basis ?? {});
+      assert.equal(await page.has('.acoustic-panel .radar-chart'), metrics.length >= 3);
+      if (metrics.length) {
+        assert.equal(await page.evaluate('document.querySelectorAll(".acoustic-panel .score-cell").length'), metrics.length);
+      } else {
+        assert.equal(await page.has('.acoustic-panel .score-grid'), false);
+        assert.match(await page.evaluate('document.querySelector(".acoustic-panel").textContent'), /评分|分数/);
+        await page.click('.acoustic-details summary');
+        await page.click('.acoustic-details .finding button');
+        await until(() => page.evaluate('document.querySelector(".acoustic-panel .clip-player")?.currentTime > 0'), 'real short phone replay');
+      }
+      await page.evaluate('document.querySelector(".acoustic-panel").scrollIntoView(); true');
+      await page.screenshot('official-short-' + label);
+    }
+    return { officialFallback: fallback.utterance, fallbackReason: fallback.result.score_reason,
+      officialAwaitingCalibration: missingCalibration?.utterance,
+      officialScored: scored?.utterance, displayedAxes: Object.keys(scored?.result.scores?.basis ?? {}) };
+  });
+}
+
+function recordAcceptance(result) {
+  const summary = { ...result, evidence };
+  writeFileSync(join(evidence, 'acceptance.json'), JSON.stringify(summary, null, 2));
+  console.log(JSON.stringify(summary, null, 2));
+}
+
+if (officialOnly) {
+  const officialApp = await server('start');
+  try {
+    recordAcceptance(await verifyShortSentenceScoring());
+  } finally {
+    stop(officialApp);
+  }
+  process.exit(0);
 }
 
 let app;
@@ -426,11 +548,46 @@ try {
       + ' picker.selectedIndex = picker.options.length - 1; picker.dispatchEvent(new Event("change")); })()');
     await page.click('.demo-row .circle-button');
     await until(() => page.evaluate('document.querySelector(".reading-text").scrollTop > 0'), 'demo word scrolls into the reading pane');
-    return { layouts };
+
+    const completeSentenceUpload = new FormData();
+    completeSentenceUpload.set('article_id', continuous.article_id);
+    completeSentenceUpload.set('version_id', continuous.version_id);
+    completeSentenceUpload.set('file', new Blob([readFileSync(firstFile)], { type: 'audio/wav' }), 'complete-sentence-first.wav');
+    const newFirst = await fetch(base + '/api/attempts', { method: 'POST', body: completeSentenceUpload });
+    assert.equal(newFirst.status, 201);
+    const completeSentenceFirst = await newFirst.json();
+    await page.evaluate('location.hash = ' + JSON.stringify('#training?attempt=' + completeSentenceFirst.attempt_id));
+    const retryPicker = '.retry-actions select[aria-label="重读范围"]';
+    await page.waitFor(retryPicker);
+    const completeSentence = sentences[0];
+    const sentenceChoice = retryPicker + ' optgroup[label="完整句"] option[value="sentence:' + completeSentence.id + '"]';
+    assert.equal(await page.evaluate('document.querySelector(' + JSON.stringify(sentenceChoice) + ').textContent'),
+      'After class, I read aloud.');
+    await page.evaluate('document.querySelector(' + JSON.stringify(retryPicker) + ').value = ' + JSON.stringify('sentence:' + completeSentence.id));
+    await page.click('.retry-actions .primary');
+    await page.waitFor('.target-bar:not([hidden])');
+    assert.match(await page.evaluate('location.hash'), new RegExp('&sentence=' + completeSentence.id + '$'));
+    const timeOrigin = await page.evaluate('performance.timeOrigin');
+    await page.send('Page.reload');
+    await until(() => page.evaluate('performance.timeOrigin > ' + timeOrigin).catch(() => false), 'complete sentence route reload');
+    await page.waitFor('.target-bar:not([hidden])');
+    assert.match(await page.evaluate('document.querySelector(".target-bar").textContent'), /完整句重读 · After class, I read aloud\./);
+    assert.equal(await page.has('.demo-area select[aria-label="示范句段"]:not([hidden])'), false);
+    await page.click('.demo-row .circle-button');
+    await until(() => page.evaluate(demo + '.currentTime > 0 && new URL(' + demo + '.src).pathname.endsWith("/sentences/'
+      + completeSentence.id + '/demo")'), 'complete sentence retry demo');
+    const completeRetryId = await page.record(6600, false);
+    const completeRetry = await (await fetch(base + '/api/attempts/' + completeRetryId)).json();
+    assert.equal(completeRetry.first_attempt_id, completeSentenceFirst.attempt_id);
+    assert.equal(completeRetry.scope, 'sentence');
+    assert.equal(completeRetry.sentence_id, completeSentence.id);
+    assert.equal(completeRetry.sentence_text, completeSentence.text);
+    assert.deepEqual([completeRetry.start_offset, completeRetry.end_offset], [completeSentence.start, completeSentence.end]);
+    assert.equal(completeRetry.retry_segment_id, undefined);
+    return { layouts, completeRetryId };
   });
-  const summary = { firstId: first.id, ...retried, ...checked, evidence };
-  writeFileSync(join(evidence, 'acceptance.json'), JSON.stringify(summary, null, 2));
-  console.log(JSON.stringify(summary, null, 2));
+  const official = shortManifest ? await verifyShortSentenceScoring() : {};
+  recordAcceptance({ firstId: first.id, ...retried, ...checked, ...official });
 } catch (error) {
   console.error('Browser acceptance evidence: ' + evidence);
   throw error;

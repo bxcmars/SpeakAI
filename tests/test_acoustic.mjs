@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import test from 'node:test';
+import { setImmediate } from 'node:timers/promises';
+
+const hooks = registerHooks({
+  resolve(specifier, context, nextResolve) {
+    const recording = new URL('../web/recording-check/recording.mjs', import.meta.url).href;
+    return nextResolve(specifier === '/recording-check/recording.mjs' ? recording : specifier, context);
+  },
+});
+const { acousticPanel } = await import('../web/app/acoustic.mjs');
+hooks.deregister();
+
+class Element extends EventTarget {
+  constructor(tagName) {
+    super();
+    this.tagName = tagName;
+    this.children = [];
+    this.attributes = new Map();
+    this.classList = new Set();
+  }
+
+  append(...children) { this.children.push(...children); }
+  replaceChildren(...children) { this.children = children; }
+  setAttribute(key, value) { this.attributes.set(key, String(value)); }
+}
+
+const basis = { source: 'independent_human_ratings' };
+
+async function showReport(t, result, attempt = {}) {
+  const previousDocument = globalThis.document;
+  globalThis.document = {
+    createElement: tag => new Element(tag),
+    createElementNS: (_, tag) => new Element(tag),
+    createTextNode: text => text,
+  };
+  t.after(() => {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  });
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(url, '/api/attempts/current/pronunciation');
+    return new Response(JSON.stringify({
+      status: 'evidence', phones: [], scores: null, score_status: 'unavailable', ...result,
+    }));
+  });
+  const panel = acousticPanel({ attempt_id: 'current', ...attempt }, () => {});
+  t.after(panel.close);
+  await setImmediate();
+  return panel.section.children.find(child => child.className === 'acoustic-results');
+}
+
+const chart = report => report.children.find(child => child.classList.has('radar-chart'));
+const chartLabels = graph => graph.children.filter(node => node.tagName === 'text').map(node => node.textContent);
+const scoreLabels = report => report.children.find(child => child.tagName === 'dl')?.children
+  .map(cell => cell.children.map(node => node.textContent));
+const notes = report => report.children.filter(node => node.tagName === 'p').map(node => node.textContent).join(' ');
+
+test('two calibrated short-sentence scores remain readable without a radar chart', async t => {
+  const report = await showReport(t, {
+    score_scope: 'short_sentence', score_status: 'validated',
+    scores: {
+      pronunciation_accuracy: 84, overall: 78, dimensions: { vowels: 64, consonants: 93, fluency: 88 },
+      basis: { pronunciation_accuracy: basis, overall: basis, consonants: { source: 'asr' }, fluency: basis },
+    },
+  });
+  assert.equal(Boolean(chart(report)), false);
+  assert.deepEqual(scoreLabels(report), [['发音准确度', '84.0 / 100'], ['综合得分', '78.0 / 100']]);
+  assert.match(notes(report), /至少 3 项/);
+});
+
+test('the radar uses exactly three eligible axes and explains the excluded dimension', async t => {
+  const report = await showReport(t, {
+    score_scope: 'short_sentence', score_status: 'validated', score_axis_reasons: { overall: 'outside_feature_range' },
+    scores: {
+      pronunciation_accuracy: 84, overall: 101, dimensions: { vowels: 64, consonants: 93, prosody: 83 },
+      basis: { pronunciation_accuracy: basis, overall: basis, vowels: basis, consonants: basis, prosody: basis },
+    },
+  });
+  assert.deepEqual(chartLabels(chart(report)), ['发音准确度', '元音', '辅音']);
+  assert.match(notes(report), /综合得分.*校准范围/);
+});
+
+test('all four calibrated scores are plotted including zero and one hundred', async t => {
+  const report = await showReport(t, {
+    score_scope: 'short_sentence', score_status: 'validated',
+    scores: {
+      pronunciation_accuracy: 0, overall: 100, dimensions: { vowels: 64, consonants: 93 },
+      basis: { pronunciation_accuracy: basis, overall: basis, vowels: basis, consonants: basis },
+    },
+  });
+  assert.deepEqual(chartLabels(chart(report)), ['发音准确度', '综合得分', '元音', '辅音']);
+  assert.deepEqual(scoreLabels(report), [
+    ['发音准确度', '0.0 / 100'], ['综合得分', '100.0 / 100'], ['元音', '64.0 / 100'], ['辅音', '93.0 / 100'],
+  ]);
+});
+
+test('non-numeric and out-of-range scores are omitted even with a calibration basis', async t => {
+  const report = await showReport(t, {
+    score_scope: 'short_sentence', score_status: 'validated',
+    scores: {
+      pronunciation_accuracy: '84', overall: -1, dimensions: { vowels: null, consonants: 101 },
+      basis: { pronunciation_accuracy: basis, overall: basis, vowels: basis, consonants: basis },
+    },
+  });
+  assert.equal(Boolean(chart(report)), false);
+  assert.equal(scoreLabels(report), undefined);
+  assert.match(notes(report), /暂无经过校准的发音分数/);
+});
+
+test('an article without its own calibration still shows evidence coverage and playback', async t => {
+  const report = await showReport(t, {
+    score_scope: 'article', score_reason: 'article_calibration_required',
+    coverage: { target_words: 4, words_with_evidence: 3 },
+    phones: [{ word: 'read', expected_phone: 'r', start_seconds: 1, end_seconds: 1.2, audio_url: '/audio/phone' }],
+  });
+  assert.equal(Boolean(chart(report)), false);
+  assert.match(notes(report), /整篇.*校准/);
+  assert.match(notes(report), /有音素证据 3 \/ 4 词/);
+  const details = report.children.find(child => child.tagName === 'details');
+  assert.equal(details.children[1].children[2].children[1].textContent, '回听音素');
+});
+
+test('an unvalidated result exposes the short-sentence calibration fallback', async t => {
+  const report = await showReport(t, {
+    score_scope: 'short_sentence', score_reason: 'short_sentence_calibration_required',
+    scores: {
+      pronunciation_accuracy: 84, overall: 78, dimensions: { vowels: 64, consonants: 93 },
+      basis: { pronunciation_accuracy: basis, overall: basis, vowels: basis, consonants: basis },
+    },
+  });
+  assert.equal(Boolean(chart(report)), false);
+  assert.equal(scoreLabels(report), undefined);
+  assert.match(notes(report), /短句.*校准/);
+});
+
+test('an out-of-scope report explains the complete sentence, word count and duration limits', async t => {
+  const report = await showReport(t, { score_scope: 'short_sentence', score_reason: 'short_sentence_out_of_scope' });
+  assert.match(notes(report), /完整句/);
+  assert.match(notes(report), /20 个词或数字/);
+  assert.match(notes(report), /15 秒/);
+});
+
+test('an unscored report gives observed word rate, measured pauses and evidence exclusions', async t => {
+  const report = await showReport(t, {
+    score_scope: 'short_sentence', score_reason: 'insufficient_acoustic_coverage',
+    score_exclusions: ['insufficient_paired_phones', 'unknown_backend_code'],
+  }, {
+    recognized_words: [{ text: 'read' }, { text: 'out' }, { text: 'loud' }], duration_seconds: 6,
+    pause_analysis: { status: 'measured', pauses: [{ duration_seconds: 0.38 }, { duration_seconds: 0.47 }] },
+  });
+  assert.match(notes(report), /识别词速 30\.0 词\/分钟/);
+  assert.match(notes(report), /停顿总时长 0\.85 秒/);
+  assert.match(notes(report), /配对的音素证据不足/);
+  assert.doesNotMatch(notes(report), /unknown_backend_code/);
+});
+
+test('an unavailable pause measurement and a missing duration are omitted', async t => {
+  const report = await showReport(t, {}, {
+    recognized_words: [], duration_seconds: 0,
+    pause_analysis: { status: 'unavailable', pauses: [] },
+  });
+  assert.doesNotMatch(notes(report), /识别词速|停顿总时长/);
+});
+
+test('a measured recording with no internal pauses reports zero seconds', async t => {
+  const report = await showReport(t, {}, { pause_analysis: { status: 'measured', pauses: [] } });
+  assert.match(notes(report), /停顿总时长 0\.00 秒/);
+});

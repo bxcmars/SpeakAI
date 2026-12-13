@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from server.progress import progress_series, recommended_practice
+from server.pronunciation_calibration import fit_calibration
 from server.storage import ArticleStore
 from test_article_api import request, running_server
 from test_reading_comparison import MODEL
@@ -84,3 +85,39 @@ class ArticleTrashTests(unittest.TestCase):
                 self.assertEqual(request(port, "POST", endpoint + "/restore"), (200, {"article_id": id, "deleted": False}))
                 self.assertEqual(request(port, "GET", endpoint)[1], article)
                 self.assertEqual(request(port, "GET", endpoint + "/history")[1]["attempts"][0]["attempt_id"], "old")
+
+
+class PronunciationCacheTests(unittest.TestCase):
+    def test_saved_score_is_removed_if_the_current_scope_calibration_is_removed(self):
+        with TemporaryDirectory() as temp:
+            local = Path(temp)
+            db = local / "practice.sqlite3"
+            store = ArticleStore(db)
+            article = store.create("Practice", "We read these short sentences aloud.")
+            report = {"attempt_id": "retry", "article_id": article["article_id"],
+                      "version_id": article["version_id"], "scope": "sentence"}
+            store.save_attempt("retry", article["version_id"], json.dumps(report))
+            pipeline = "a" * 64
+            cached = {"status": "evidence", "score_status": "validated", "scores": {"scope": "short_sentence"},
+                      "score_scope": "short_sentence", "calibration_pipeline": pipeline,
+                      "calibration_features": {"phone_agreement": .6}, "phones": [{"id": 1}]}
+            store.save_pronunciation("retry", json.dumps(cached))
+            rows = []
+            for speaker in range(12):
+                for agreement in (.25, .35, .45, .55, .65, .75):
+                    rows.append({"speaker": str(speaker), "split": "train" if speaker < 8 else "holdout",
+                                 "features": {"phone_agreement": agreement},
+                                 "ratings": [{"rater": name, "pronunciation_accuracy": 10 + 80 * agreement}
+                                             for name in ("one", "two")]})
+            calibration_file = local / "data/pronunciation/short-sentence-calibration.json"
+            calibration_file.parent.mkdir(parents=True)
+            artifact = fit_calibration(rows, pipeline, "b" * 64, scope="short_sentence", dataset="speechocean762")
+            calibration_file.write_text(json.dumps(artifact), encoding="utf-8")
+            with running_server(db, local_directory=local) as port:
+                endpoint = "/api/attempts/retry/pronunciation"
+                self.assertEqual(request(port, "GET", endpoint)[1]["scores"]["pronunciation_accuracy"], 58)
+                calibration_file.unlink()
+                new = request(port, "GET", endpoint)[1]
+                self.assertIsNone(new["scores"])
+                self.assertEqual(new["score_reason"], "short_sentence_calibration_required")
+                self.assertEqual(new["phones"], [{"id": 1}])
