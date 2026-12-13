@@ -4,7 +4,6 @@ from io import BytesIO
 from pathlib import Path
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from .local_service import ROOT, manage
@@ -31,10 +30,8 @@ def activate(project):
     release.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(BytesIO(archive)) as package:
         if not release.exists():
-            with TemporaryDirectory(dir=release.parent) as tmp:
-                staging = Path(tmp) / "app"
-                package.extractall(staging)
-                staging.rename(release)
+            # This version is inactive until every file has been verified and the pointer replaced.
+            package.extractall(release)
         for file in package.infolist():
             if not file.is_dir() and (release / file.filename).read_bytes() != package.read(file):
                 raise SystemExit(f"版本文件校验失败 {file.filename}")
