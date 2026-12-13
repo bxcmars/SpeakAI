@@ -48,6 +48,8 @@ SpeakAI 是面向英语学习者的本地文章朗读教练。学生导入自己
 
 Pronunciada 1.3.0 FP16 可随本机首读和重练运行影子模式，回执写入 `local/reports/pronunciada/shadow/`。可选的学习参考在「朗读训练 → 查看朗读报告 → 发音分析」展示符合条件的完整短句发音准确度，或文章已覆盖片段的发音准确度和词数。正式数值按逐维独立验证结果审查启用。开发者已完成六条端到端录音。[模型准备与学习参考](server/README.md#pronunciada-影子评测与学习参考) · [六条真人验收](experiments/pronunciation/pronunciada-acceptance/README.md) · [评分产品化审查](experiments/pronunciation/pronunciada-product-review.md)
 
+遇到转写和音素时间不一致的提示，在「待改进内容」回听上下文，再打开同一句重读报告中的「首读」和「重读」。重读转写匹配只说明识别结果，不能凭此判断发音改善。学习参考默认关闭，正式评分仍待验证。[漏词复查、独立说话者与长文实测](experiments/pronunciation/pronunciada-reading-review.md)
+
 | 项目 | 验证状态 |
 | --- | --- |
 | 环境与依赖 | `SpeakAI` 使用 Python 3.12.16。`pip check` 通过，Kokoro ONNX 0.6.1 和 Piper TTS 1.8.0 均可导入，ONNX Runtime 可使用 CPU。 |

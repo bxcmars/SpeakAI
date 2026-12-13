@@ -82,6 +82,23 @@ def _recent_comparable_basis(identities):
     return next((identity for identity in usable if counts[identity] >= 2), usable[0] if usable else None)
 
 
+def _validated_article_scores(analysis):
+    scores = analysis.get("scores") or {}
+    if (analysis.get("score_status") != "validated" or analysis.get("score_scope") != "article"
+            or scores.get("scope") != "article" or not scores.get("calibration_id")):
+        return {}
+    result = {"calibration_id": scores["calibration_id"], "dimensions": {}}
+    for key in ("pronunciation_accuracy", "overall", "vowels", "consonants"):
+        if (scores.get("basis", {}).get(key, {}).get("source") != "independent_human_ratings"
+                or key in analysis.get("score_axis_reasons", {})):
+            continue
+        dimension = key in ("vowels", "consonants")
+        value = _measure((scores.get("dimensions", {}) if dimension else scores).get(key))
+        if value is not None and value <= 100:
+            (result["dimensions"] if dimension else result)[key] = value
+    return result if len(result) > 2 or result["dimensions"] else {}
+
+
 def progress_series(reports: list[dict], acoustic: dict[str, dict]) -> dict:
     groups: list[list[dict]] = []
     for report in reports:
@@ -96,7 +113,7 @@ def progress_series(reports: list[dict], acoustic: dict[str, dict]) -> dict:
         return {"points": [], "excluded": len(reports)}
     comparable = next((group for group in groups if len(group) >= 2), groups[0])
     pause_basis = _recent_comparable_basis(_pause_identity(report) for report in comparable)
-    stored_scores = [(acoustic.get(report["attempt_id"], {}).get("scores") or {}) for report in comparable]
+    stored_scores = [_validated_article_scores(acoustic.get(report["attempt_id"], {})) for report in comparable]
     score_basis = _recent_comparable_basis(score.get("calibration_id") for score in stored_scores)
     points = []
     for report, score in zip(reversed(comparable), reversed(stored_scores), strict=True):

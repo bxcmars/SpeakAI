@@ -1,8 +1,10 @@
 import unittest
+from unittest.mock import Mock
 
 from server.pronunciada_product import public_assessment
 from server.pronunciada_provider import IDENTITY
-from server.pronunciada_shadow import POLICY
+from server.pronunciada_shadow import POLICY, evaluate
+from test_pronunciada_shadow import _report, _native
 
 
 ATTEMPT = "a" * 32
@@ -15,12 +17,13 @@ def _attempt(**extra):
 
 
 def _receipt(**extra):
+    native = _native(TEXT.rstrip(".").split())
+    native["scores"]["accuracy"] = .84
     return {"attempt_id": ATTEMPT, "article_id": 2, "version_id": 3, "status": "complete", "scope": "sentence",
             "policy": "pronunciada_shadow_evidence_v1", "mode": "shadow", "model": IDENTITY,
             "scoring": {"status": "eligible", "scores": {"pronunciation_accuracy": 84, "fluency": 81,
                        "completeness": 100, "overall": 90, "vowels": 89}},
-            "raw": {"words": [{"start": .1, "end": 1, "phones": [{"start": .2, "end": .4}]}],
-                    "internal": "private"}, **extra}
+            "raw": native | {"internal": "private"}, **extra}
 
 
 class ProductAssessmentTests(unittest.TestCase):
@@ -49,9 +52,18 @@ class ProductAssessmentTests(unittest.TestCase):
 
     def test_short_accuracy_outside_calibration_support_is_not_clamped(self):
         source = _receipt(scoring={"status": "eligible", "scores": {"pronunciation_accuracy": 98}})
+        source["raw"]["scores"]["accuracy"] = .98
         result = public_assessment(_attempt(), TEXT, source)
         self.assertEqual(result["reason"], "outside_feature_range")
         self.assertNotIn("score", result["dimensions"]["pronunciation_accuracy"])
+
+    def test_old_short_receipt_cannot_hide_omitted_words_or_different_parent(self):
+        source = _receipt()
+        source["raw"]["words"][1]["omitted"] = True
+        result = public_assessment(_attempt(), TEXT, source)
+        self.assertEqual(result["reason"], "insufficient_phone_evidence")
+        result = public_assessment(_attempt(first_attempt_id="parent"), TEXT, _receipt(first_attempt_id="another"))
+        self.assertEqual(result["reason"], "receipt_mismatch")
 
     def test_reference_requires_timings_compatible_with_the_benchmark(self):
         source = _receipt(raw={"words": [{"start": 0, "end": 1, "phones": [{"start": .7, "end": 1.3}]}]})
@@ -68,16 +80,27 @@ class ProductAssessmentTests(unittest.TestCase):
                           "reference_candidates": {"pronunciation_accuracy": 83, "overall": 99}}}
         self.assertEqual(public_assessment(reading, article, current)["reason"], "article_reanalysis_required")
         current["policy"] = POLICY
-        self.assertEqual(public_assessment(reading, TEXT, current)["reason"], "article_reanalysis_required")
+        self.assertEqual(public_assessment(reading, TEXT, current)["reason"], "receipt_mismatch")
+        self.assertEqual(public_assessment(reading, article, current)["reason"], "receipt_mismatch")
+        words = TEXT.rstrip(".").split()
+        reading.update(_report(words * 6, article), duration_seconds=60)
+        provider = Mock()
+        rows = [{"raw": _native(words, offset=.1), "audio": {"rms_dbfs": -25}} for _ in range(6)]
+        provider.score.return_value = {"model_load_seconds": 0, "probes": rows}
+        current = _receipt(scope="article", policy=POLICY) | evaluate(provider, None, article, reading)
         result = public_assessment(reading, article, current)
-        self.assertEqual(result["dimensions"]["pronunciation_accuracy"], {"tier": "reference", "score": 83})
+        self.assertEqual(result["dimensions"]["pronunciation_accuracy"], {"tier": "reference", "score": 82})
         self.assertEqual(result["dimensions"]["overall"]["tier"], "unavailable")
-        current["article"].update(covered_words=16, coverage_ratio=16/36)
+        current["article"]["reference_candidates"]["pronunciation_accuracy"] = 100
+        self.assertEqual(public_assessment(reading, article, current)["reason"], "receipt_mismatch")
+        rows[:4] = [{"error": "missing"}] * 4
+        current = _receipt(scope="article", policy=POLICY) | evaluate(provider, None, article, reading)
         result = public_assessment(reading, article, current)
         self.assertEqual(result["reason"], "insufficient_article_coverage")
-        self.assertEqual(result["coverage"]["covered_words"], 16)
-        current["article"].update(covered_words=0, coverage_ratio=0, scored_windows=0, reference_candidates={})
-        skipped = public_assessment(reading, article, current | {"status": "skipped"})
+        self.assertEqual(result["coverage"]["covered_words"], 12)
+        reading["word_timings"] = []
+        current = _receipt(scope="article", policy=POLICY, raw=None) | evaluate(provider, None, article, reading)
+        skipped = public_assessment(reading, article, current)
         self.assertEqual(skipped["coverage"], {"covered_words": 0, "target_words": 36})
 
     def test_corrupt_and_missing_receipts_never_expose_candidate_data(self):

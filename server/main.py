@@ -24,7 +24,7 @@ from .progress import progress_series, recommended_practice
 from .pronunciation_calibration import ARTICLE_SCORE_SCOPE, SHORT_SENTENCE_SCOPE
 from .pronunciada_product import public_assessment
 from .pronunciada_shadow import ShadowQueue
-from .reading import ReadingAttempts, SentenceRetry, demo_word_timings
+from .reading import ReadingAttempts, SentenceRetry, demo_word_timings, retry_comparison
 from .speech import SpeechProviders, configured_providers
 from .storage import ArticleDeleted, ArticleStore
 
@@ -125,7 +125,17 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
                providers: SpeechProviders | None = None) -> FastAPI:
     providers = providers or configured_providers(local_directory, os.environ)
     demo_audio = providers.demo
-    attempts = ReadingAttempts(local_directory, providers.asr, providers.pauses)
+
+    @lru_cache(maxsize=1)
+    def _pronunciation_analyzer():
+        from .pronunciation import PronunciationAnalyzer
+
+        return PronunciationAnalyzer(local_directory)
+
+    def review_anchors(path, candidates):
+        return _pronunciation_analyzer().review_anchors(path, candidates)
+
+    attempts = ReadingAttempts(local_directory, providers.asr, providers.pauses, review_anchors)
     reference_enabled = os.environ.get("SPEAKAI_PRONUNCIADA_REFERENCE") == "1"
     shadow_enabled = reference_enabled or os.environ.get("SPEAKAI_PRONUNCIADA_SHADOW") == "1"
     shadow_cache = Path(os.environ.get("SPEAKAI_PRONUNCIADA_CACHE", local_directory / "models" / "pronunciada"))
@@ -353,12 +363,37 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             version = await run_in_threadpool(get_article, article_id, store, version_id)
             return await _save_reading(store, version, file)
 
+    @lru_cache(maxsize=32)
+    def _review_legacy(raw, modified):
+        report = json.loads(raw)
+        store = api.state.articles
+        version = get_article(report["article_id"], store, report["version_id"])
+        attempts.review_saved(report, version)
+        return report
+
+    def _read_report(raw, store, first=None):
+        report = json.loads(raw)
+        if ("anchor_review" not in report and report.get("asr", {}).get("engine") == "faster-whisper"
+                and report.get("word_timings") and report.get("recognized_words")):
+            try:
+                modified = attempts.audio_path(report["attempt_id"]).stat().st_mtime_ns
+            except OSError:
+                return report
+            report = _review_legacy(raw, modified)
+            if report["scope"] == "sentence" and report.get("first_attempt_id"):
+                if first is None:
+                    parent = store.get_attempt(report["first_attempt_id"])
+                    if parent and json.loads(parent).get("scope") == "article":
+                        first = _read_report(parent, store)
+                report = report | {"comparison": retry_comparison(first, report) if first else []}
+        return report
+
     @api.get("/api/attempts/{attempt_id}")
     def get_attempt(attempt_id: str, store: Store) -> dict:
         report = store.get_attempt(attempt_id)
         if report is None:
             raise HTTPException(404, "找不到这次朗读。")
-        return json.loads(report)
+        return _read_report(report, store)
 
     @api.get("/api/attempts/{attempt_id}/pronunciada")
     def pronunciada_reference(attempt_id: str, store: Store, response: Response) -> dict:
@@ -375,12 +410,6 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             _LOGGER.warning("Could not read Pronunciada preview receipt for attempt %s", attempt_id)
             receipt = {}
         return public_assessment(report, version["body"], receipt)
-
-    @lru_cache(maxsize=1)
-    def _pronunciation_analyzer():
-        from .pronunciation import PronunciationAnalyzer
-
-        return PronunciationAnalyzer(local_directory)
 
     def _current_pronunciation(report: dict, result: dict) -> dict:
         scope = SHORT_SENTENCE_SCOPE if report.get("scope") == "sentence" else ARTICLE_SCORE_SCOPE
@@ -449,8 +478,8 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
 
     @api.get("/api/attempts/{attempt_id}/retries")
     def list_retries(attempt_id: str, store: Store) -> list[dict]:
-        _get_first_attempt(attempt_id, store)
-        return [json.loads(report) for report in store.list_retries(attempt_id)]
+        first = _get_first_attempt(attempt_id, store)
+        return [_read_report(report, store, first) for report in store.list_retries(attempt_id)]
 
     @api.get("/api/attempts/{attempt_id}/audio")
     def attempt_audio(attempt_id: str, store: Store) -> FileResponse:

@@ -307,6 +307,73 @@ async function verifyShortSentenceScoring() {
   });
 }
 
+async function verifyAmbiguousReading() {
+  const source = process.env.SPEAKAI_ACCEPTANCE_CASES;
+  if (!source) return {};
+  const cases = JSON.parse(readFileSync(source, 'utf8').replace(/^\uFEFF/, '')).cases;
+  const text = readFileSync(join(root, 'experiments/pronunciation/pronunciada-acceptance/short.txt'), 'utf8');
+  const article = await saveExample('Pronunciada E2E Short', text);
+  const file = key => join(root, 'local/audio/attempts', cases[key].attempt_id, 'reading.wav');
+  async function upload(key, parent) {
+    assert.match(cases[key].attempt_id, /^[a-f0-9]{32}$/);
+    const body = new FormData();
+    body.set('file', new Blob([readFileSync(file(key))], {type: 'audio/wav'}), key + '.wav');
+    if (parent) body.set('sentence_id', article.segments.find(part => part.kind === 'sentence').id);
+    else {
+      body.set('article_id', article.article_id);
+      body.set('version_id', article.version_id);
+    }
+    const response = await fetch(base + '/api/attempts' + (parent ? '/' + parent + '/retries' : ''), {method: 'POST', body});
+    assert.equal(response.status, 201);
+    return response.json();
+  }
+  const control = await upload('P01');
+  const first = await upload('P02');
+  const retry = await upload('P03', first.attempt_id);
+  const wrong = await upload('P04');
+  assert.ok(control.word_timings.some(word => word.text === 'fresh'));
+  assert.ok(!first.word_timings.some(word => word.text === 'fresh'));
+  const finding = first.findings.find(item => item.expected === 'fresh');
+  assert.equal(finding.kind, 'alignment_review');
+  assert.match(first.transcript, /fresh/i);
+  assert.equal(retry.first_attempt_id, first.attempt_id);
+  const item = retry.comparison.find(row => row.word_id === finding.word_id);
+  assert.equal(item.retry_status, 'matched');
+  assert.equal(item.first_context_audio_url, finding.audio_url);
+  assert.ok(item.retry_context_audio_url.includes(retry.attempt_id));
+  await verifyShadow([control, first, retry, wrong].map(row => row.attempt_id));
+  if (process.env.SPEAKAI_PRONUNCIADA_REFERENCE === '1') {
+    for (const row of [first, retry, wrong]) {
+      const preview = await (await fetch(base + '/api/attempts/' + row.attempt_id + '/pronunciada')).json();
+      assert.equal(preview.status, 'unavailable');
+      assert.ok(Object.values(preview.dimensions).every(axis => !('score' in axis)));
+    }
+    const receipt = JSON.parse(readFileSync(join(data, 'reports/pronunciada/shadow', wrong.attempt_id + '.json'), 'utf8'));
+    assert.ok(receipt.scoring.issues.includes('reference_mismatch'));
+  }
+  await browser('review-pair', file('P03'), async page => {
+    await page.viewport(1540, 940);
+    await page.waitFor('.article-card');
+    for (const row of [first, retry]) {
+      await page.evaluate('location.hash = ' + JSON.stringify('#training?attempt=' + row.attempt_id));
+      await until(() => page.evaluate('document.querySelector(".report-content select")?.value === '
+        + JSON.stringify(row.attempt_id)), 'paired report');
+      const labels = row === first ? [['疑似漏读或词时间偏移，需核听', finding.audio_url]]
+        : [['首读', item.first_context_audio_url], ['重读', item.retry_context_audio_url]];
+      for (const [label, path] of labels) {
+        const button = 'button[aria-label="回听 ' + label + ' · fresh"]';
+        await page.waitFor(button);
+        await page.click(button);
+        await until(() => page.evaluate('Array.from(document.querySelectorAll(".clip-player")).some(a => a.src.endsWith('
+          + JSON.stringify(path) + ') && a.currentTime > 0)'), label + ' clip');
+        await page.evaluate('document.querySelector(' + JSON.stringify(button) + ').scrollIntoView({block:"center"})');
+      }
+      await page.screenshot(row === first ? 'review-first' : 'review-retry');
+    }
+  });
+  return {alignmentReview: {context: finding.context, retry: item.retry_word_time, clipsPlayed: 3}};
+}
+
 async function verifyLongArticle() {
   const file = process.env.SPEAKAI_ACCEPTANCE_LONG_WAV;
   if (!file) return {};
@@ -659,8 +726,9 @@ try {
   });
   const official = shortManifest ? await verifyShortSentenceScoring() : {};
   const naturalLong = await verifyLongArticle();
+  const reviewed = await verifyAmbiguousReading();
   const shadowReport = await verifyShadow([first.id, retried.retryId, checked.completeRetryId]);
-  recordAcceptance({ firstId: first.id, ...retried, ...checked, ...official, ...naturalLong, ...shadowReport });
+  recordAcceptance({ firstId: first.id, ...retried, ...checked, ...official, ...naturalLong, ...reviewed, ...shadowReport });
 } catch (error) {
   console.error('Browser acceptance evidence: ' + evidence);
   throw error;

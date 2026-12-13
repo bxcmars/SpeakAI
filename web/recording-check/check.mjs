@@ -416,6 +416,7 @@ function recognizerChanged(firstModel, nextModel) {
 }
 
 function findingDescription(finding) {
+  if (finding.kind === 'alignment_review') return '疑似漏读或词时间偏移，需核听 ' + finding.expected;
   if (finding.kind === 'suspected_substitution') return '疑似替换 ' + finding.expected + ' → ' + finding.spoken;
   if (finding.kind === 'suspected_repetition') return '疑似重复 ' + finding.spoken;
   if (finding.kind === 'suspected_addition') return '疑似增读 ' + finding.spoken;
@@ -459,7 +460,8 @@ function showReports() {
     }
     line(retryReports, 'p', `转写：${retry.transcript}`);
     for (const comparison of retry.comparison) {
-      line(retryReports, 'p', `${comparison.expected}：首读疑似漏读，重练${statuses[comparison.retry_status]}`);
+      const status = {alignment_review: '需核听', suspected_substitution: '疑似替换'}[comparison.first_status] ?? '疑似漏读';
+      line(retryReports, 'p', `${comparison.expected}：首读${status}，重练${statuses[comparison.retry_status]}`);
     }
     showWordPlayback(retryReports, retry, retry.sentence_text, `重练 ${index + 1} 录音`, retry.start_offset);
     for (const finding of retry.findings) {

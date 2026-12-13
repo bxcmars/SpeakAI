@@ -46,7 +46,7 @@ async function showReport(t, result, attempt = {}, reference = undefined) {
       status: 'evidence', phones: [], scores: null, score_status: 'unavailable', ...result,
     }));
   });
-  const panel = acousticPanel({ attempt_id: 'current', ...attempt }, () => {});
+  const panel = acousticPanel({ attempt_id: 'current', scope: 'sentence', ...attempt }, () => {});
   t.after(panel.close);
   await setImmediate();
   return panel.section.children.find(child => child.className === (reference ? 'pronunciada-reference' : 'acoustic-results'));
@@ -59,7 +59,7 @@ const scoreLabels = report => report.children.find(child => child.tagName === 'd
 const notes = report => report.children.filter(node => node.tagName === 'p').map(node => node.textContent).join(' ');
 
 test('reference scores identify their scope and never create a formal radar', async t => {
-  const reference = await showReport(t, {}, {}, {status: 'ready', scope: 'article',
+  const reference = await showReport(t, {}, {scope: 'article'}, {status: 'ready', scope: 'article', method: 'covered_article_words_native_v2',
     coverage: {covered_words: 35, target_words: 50},
     dimensions: {pronunciation_accuracy: {tier: 'reference', score: 81}, overall: {tier: 'unavailable'}}});
   assert.match(notes(reference), /学习参考/);
@@ -74,10 +74,24 @@ test('a withheld Pronunciada result shows a grounded reason without numerical sc
   assert.equal(scoreLabels(reference), undefined);
 });
 
+test('missing scope, method, coverage or formal basis cannot surface a score', async t => {
+  for (const metadata of [{}, {scope: 'article', method: 'covered_article_words_native_v2'},
+    {scope: 'article', method: 'covered_article_words_native_v2', coverage: {covered_words: 34, target_words: 50}},
+    {scope: 'short_sentence', method: 'short_accuracy_affine_v1'},
+    {scope: 'short_sentence', method: 'covered_article_words_native_v2'}]) {
+    const reference = await showReport(t, {}, {scope: 'article'}, {status: 'ready', ...metadata,
+      dimensions: {pronunciation_accuracy: {tier: 'reference', score: 80}}});
+    assert.equal(scoreLabels(reference), undefined);
+  }
+  const formal = await showReport(t, {score_status: 'validated', score_scope: 'article',
+    scores: {scope: 'article', calibration_id: 'article', overall: 89, basis: {overall: basis}}});
+  assert.equal(scoreLabels(formal), undefined);
+});
+
 test('two eligible abilities and a calibrated overall score do not produce a radar chart', async t => {
   const report = await showReport(t, {
     score_scope: 'short_sentence', score_status: 'validated',
-    scores: {
+    scores: { scope: 'short_sentence', calibration_id: 'calibrated',
       pronunciation_accuracy: 84, overall: 78, dimensions: { vowels: 64, consonants: 93, fluency: 88 },
       basis: { pronunciation_accuracy: basis, overall: basis, vowels: basis, consonants: { source: 'asr' }, fluency: basis },
     },
@@ -90,7 +104,7 @@ test('two eligible abilities and a calibrated overall score do not produce a rad
 test('the radar uses exactly three eligible axes and explains the excluded dimension', async t => {
   const report = await showReport(t, {
     score_scope: 'short_sentence', score_status: 'validated', score_axis_reasons: { overall: 'outside_feature_range' },
-    scores: {
+    scores: { scope: 'short_sentence', calibration_id: 'calibrated',
       pronunciation_accuracy: 84, overall: 101, dimensions: { vowels: 64, consonants: 93, prosody: 83 },
       basis: { pronunciation_accuracy: basis, overall: basis, vowels: basis, consonants: basis, prosody: basis },
     },
@@ -102,7 +116,7 @@ test('the radar uses exactly three eligible axes and explains the excluded dimen
 test('the calibrated overall score is displayed separately from the three radar axes', async t => {
   const report = await showReport(t, {
     score_scope: 'short_sentence', score_status: 'validated',
-    scores: {
+    scores: { scope: 'short_sentence', calibration_id: 'calibrated',
       pronunciation_accuracy: 0, overall: 100, dimensions: { vowels: 64, consonants: 93 },
       basis: { pronunciation_accuracy: basis, overall: basis, vowels: basis, consonants: basis },
     },
@@ -116,7 +130,7 @@ test('the calibrated overall score is displayed separately from the three radar 
 test('non-numeric and out-of-range scores are omitted even with a calibration basis', async t => {
   const report = await showReport(t, {
     score_scope: 'short_sentence', score_status: 'validated',
-    scores: {
+    scores: { scope: 'short_sentence', calibration_id: 'calibrated',
       pronunciation_accuracy: '84', overall: -1, dimensions: { vowels: null, consonants: 101 },
       basis: { pronunciation_accuracy: basis, overall: basis, vowels: basis, consonants: basis },
     },
@@ -142,7 +156,7 @@ test('an article without its own calibration still shows evidence coverage and p
 test('an unvalidated result exposes the short-sentence calibration fallback', async t => {
   const report = await showReport(t, {
     score_scope: 'short_sentence', score_reason: 'short_sentence_calibration_required',
-    scores: {
+    scores: { scope: 'short_sentence', calibration_id: 'calibrated',
       pronunciation_accuracy: 84, overall: 78, dimensions: { vowels: 64, consonants: 93 },
       basis: { pronunciation_accuracy: basis, overall: basis, vowels: basis, consonants: basis },
     },

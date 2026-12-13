@@ -7,8 +7,9 @@ import { button, el, icon, iconButton, link, panel, select, statusBox } from './
 const DEMO_TIMING_WAIT_MS = 2000;
 
 const pauseLabels = { between_sentences: '句间停顿', within_sentence: '句内停顿', unclassified: '停顿' };
-const retryLabels = { matched: '重读时已匹配', suspected_omission: '重读仍提示疑似漏读', unconfirmed: '重读结果未确认' };
+const retryLabels = { matched: '重读转写已匹配', suspected_omission: '重读仍提示疑似漏读', unconfirmed: '重读结果未确认' };
 const findingLabels = {
+  alignment_review: '疑似漏读或词时间偏移，需核听',
   suspected_omission: '疑似漏读', suspected_substitution: '疑似替换',
   suspected_repetition: '疑似重复', suspected_addition: '疑似增读',
 };
@@ -684,7 +685,9 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
         ? context.start_seconds.toFixed(2) + '–' + context.end_seconds.toFixed(2) + ' 秒' : '';
       const description = context?.text ? [context.text, time].filter(Boolean).join(' · ')
         : time || (finding.audio_url ? '回听对应原声。' : '没有可定位的原声片段。');
-      findings.append(evidenceRow(label + ' · ' + wording, description, finding.audio_url,
+      const detail = finding.kind === 'alignment_review'
+        ? '转写含该词，但词时间内缺少对应音素。请核对相邻原声。' + description : description;
+      findings.append(evidenceRow(label + ' · ' + wording, detail, finding.audio_url,
         segment && !article.deleted ? () => setTarget(segment) : null));
     }
 
@@ -698,7 +701,10 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     if (analysis?.status === 'no_reliable_speech') findings.append(el('p', 'muted', '可用于停顿分析的语音不足。'));
     if (analysis?.status === 'measured' && !analysis.pauses.length) findings.append(el('p', 'muted', '未检出符合报告条件的内部停顿。'));
     for (const comparison of activeReport.comparison ?? []) {
-      findings.append(el('p', 'muted', comparison.expected + ' · ' + (retryLabels[comparison.retry_status] ?? '待复核')));
+      const word = comparison.expected;
+      const status = retryLabels[comparison.retry_status] ?? '待复核';
+      findings.append(evidenceRow('首读 · ' + word, findingLabels[comparison.first_status], comparison.first_context_audio_url));
+      findings.append(evidenceRow('重读 · ' + word, status, comparison.retry_context_audio_url));
     }
     acoustic = acousticPanel(activeReport, (url, label) => playClip(url, label, undefined, acoustic.section));
     aside.append(acoustic.section);
