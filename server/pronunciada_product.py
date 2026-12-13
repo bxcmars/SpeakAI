@@ -106,6 +106,16 @@ def public_assessment(attempt: dict, text: str, receipt: dict | None) -> dict:
         return result | {"reason": "analysis_unavailable"}
     if receipt.get("policy") == POLICY and not verify_receipt(receipt, text, attempt):
         return result | {"reason": "receipt_mismatch"}
+    # The recording stays an article for history and retry links. Only a verified
+    # whole take of one complete sentence can use the existing short rubric.
+    if (not is_short and not attempt.get("first_attempt_id") and receipt.get("policy") == POLICY
+            and receipt.get("status") == "complete" and len(receipt.get("probes", [])) == 1):
+        spans = [(a, b) for kind, a, b in article_segments(text) if kind == "sentence"]
+        if len(spans) == 1 and receipt["probes"][0]["probe"]["strategy"] == "whole":
+            start, stop = spans[0]
+            attempt = attempt | {"start_offset": start, "end_offset": stop}
+            is_short = True
+            result.update(scope="short_sentence", origin="single_sentence_article")
     scores, reason = _short(attempt, text, receipt) if is_short else _article(result, receipt, text)
     if reason:
         return result | {"reason": reason}

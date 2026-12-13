@@ -1,0 +1,2 @@
+kaldi_native_fbank==1.23.3 --hash=sha256:078b0b05925212ac43d1dc6a47af16f3a27c56bcd11f718a52d3943e4fbe174f
+pronunciada==1.3.0 --hash=sha256:5207edb42a2546ea9fe7e3cc72041549a05bc2a0c2722e250a9dc4255d14e9d8

@@ -28,6 +28,19 @@ class PracticeInsightTests(unittest.TestCase):
         self.assertEqual(recommended_practice(article, first, [resolved]), [])
         self.assertEqual(len(recommended_practice(article, first, [dict(resolved, findings_version=1)])), 1)
 
+    def test_review_is_practice_only_until_confirmed_at_same_position(self):
+        article = {"article_id": 2, "version_id": 5, "title": "Test",
+                   "retry_segments": [{"id": 0, "start": 0, "end": 13, "text": "Fresh fruit."}]}
+        item = {"kind": "alignment_review", "start_offset": 0, "end_offset": 5,
+                "word_id": 5, "expected": "Fresh", "audio_url": "/first.wav"}
+        first = {"attempt_id": "first", "asr": MODEL, "assessment_version": 1, "findings": [item]}
+        retry = dict(first, first_attempt_id="first", retry_segment_id=0, attempt_id="retry",
+                     findings=[], recognized_words=[{"text": "fresh"}])
+        self.assertEqual(recommended_practice(article, first, [retry])[0]["issues"][0]["kind"], "alignment_review")
+        match = dict(item, retry_status="matched")
+        self.assertTrue(recommended_practice(article, first, [dict(retry, comparison=[dict(match, word_id=6)])]))
+        self.assertFalse(recommended_practice(article, first, [dict(retry, comparison=[match])]))
+
     def test_trend_excludes_incompatible_and_unmeasured_points(self):
         report = {"attempt_id": "new", "version_id": 2, "assessment_version": 1, "scope": "article",
                   "mode": "independent", "asr": MODEL, "created_at": "2026-12-07T12:00:00Z",

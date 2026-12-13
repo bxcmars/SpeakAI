@@ -3,6 +3,7 @@ import { formatDate, localDay, routeFor } from './model.mjs';
 import { button, el, link, panel, select } from './ui.mjs';
 
 const names = {
+  alignment_review: '词时间需核听',
   suspected_omission: '疑似漏读', suspected_substitution: '疑似替换',
   suspected_repetition: '疑似重复', suspected_addition: '疑似增读',
 };
@@ -110,30 +111,80 @@ export function insightsPanel(articles, history, dateRange) {
     historyView.append(entries);
   }
 
+  function practiceQueue(selected) {
+    const hidden = el('details', 'trend-details');
+    queue.querySelector('audio')?.pause();
+    queue.replaceChildren(el('h3', '', '建议优先重读'));
+    if (!latest.recommendations.length) queue.append(el('p', 'muted', selected?.deleted
+      ? '恢复文章后即可继续专项练习。' : '这个版本目前没有建议重读的句段。'));
+    const replay = el('audio', 'clip-player');
+    replay.controls = true;
+    replay.hidden = true;
+    const note = el('p', 'muted', '先核听原声，再决定是否重读。暂时跳过的句段保存在本浏览器，可随时恢复。');
+    let skipped = 0;
+    for (const suggestion of latest.recommendations) {
+      const id = ['speakai.skip', suggestion.version_id, suggestion.attempt_id, suggestion.segment_id].join('.');
+      let skip = false;
+      try { skip = localStorage.getItem(id) === '1'; } catch { /* Browsing without storage still allows practice. */ }
+      const row = el('div', 'finding');
+      const words = Array.from(new Set(suggestion.issues.map(issue =>
+        [names[issue.kind], issue.expected || issue.spoken].filter(Boolean).join(' · '))));
+      row.append(el('strong', '', suggestion.text), el('p', '', words.join('、')));
+      row.append(link('练习这个句段', routeFor('training', {
+        article: suggestion.article_id, attempt: suggestion.attempt_id, segment: suggestion.segment_id,
+      }), 'play', 'button secondary slim'));
+      for (const issue of suggestion.issues) {
+        if (!issue.audio_url) continue;
+        const label = '核听 ' + (issue.expected || issue.spoken || '原声');
+        const listen = button(label, 'volume', 'button secondary slim');
+        listen.addEventListener('click', async () => {
+          row.append(replay);
+          replay.hidden = false;
+          replay.setAttribute('aria-label', label);
+          replay.src = issue.audio_url;
+          try { await replay.play(); } catch (error) {
+            if (error.name !== 'AbortError') note.textContent = '无法播放这段原声。请打开原朗读记录检查录音。';
+          }
+        });
+        row.append(listen);
+      }
+      const toggle = button(skip ? '恢复练习' : '暂时跳过', null, 'button secondary slim');
+      toggle.addEventListener('click', () => {
+        try {
+          if (skip) localStorage.removeItem(id);
+          else localStorage.setItem(id, '1');
+        } catch {
+          note.textContent = '本浏览器无法保存跳过状态，仍可继续练习。';
+          return;
+        }
+        replay.pause();
+        practiceQueue(selected);
+      });
+      row.append(toggle);
+      if (skip) skipped++;
+      (skip ? hidden : queue).append(row);
+    }
+    if (latest.recommendations.length) queue.append(note);
+    if (skipped) {
+      hidden.prepend(el('summary', '', '已跳过 ' + skipped + ' 个句段'));
+      queue.append(hidden);
+    }
+  }
+
   async function load() {
     request?.abort();
     const controller = new AbortController();
     request = controller;
     latest = null;
     const selected = articles.find(item => String(item.article_id) === article.value);
+    queue.querySelector('audio')?.pause();
     queue.replaceChildren(el('p', 'muted', '正在读取该版本的练习…'));
     historyView.replaceChildren();
     try {
       const info = await getInsights(article.value, version.value, controller.signal);
       if (controller.signal.aborted || !result.isConnected) return;
       latest = info;
-      queue.replaceChildren(el('h3', '', '建议优先重读'));
-      if (!latest.recommendations.length) queue.append(el('p', 'muted', selected?.deleted
-        ? '恢复文章后即可继续专项练习。' : '这个版本目前没有建议重读的句段。'));
-      for (const suggestion of latest.recommendations) {
-        const row = el('div', 'finding');
-        const words = Array.from(new Set(suggestion.issues.map(issue => names[issue.kind])));
-        row.append(el('strong', '', suggestion.text), el('p', '', words.join('、')));
-        row.append(link('练习这个句段', routeFor('training', {
-          article: suggestion.article_id, attempt: suggestion.attempt_id, segment: suggestion.segment_id,
-        }), 'play', 'button secondary slim'));
-        queue.append(row);
-      }
+      practiceQueue(selected);
       updateHistory();
     } catch (error) {
       if (controller.signal.aborted || !result.isConnected) return;

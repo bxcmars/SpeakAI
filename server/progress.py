@@ -25,10 +25,20 @@ def _issues(report: dict) -> list[dict]:
     return [item for item in (report.get("findings") or []) if item.get("kind") in ISSUE_KINDS]
 
 
+def _practice_items(report: dict) -> list[dict]:
+    # Timing conflicts belong in the listening queue only, never in error trends.
+    return _issues(report) + [f for f in report.get("findings") or [] if f.get("kind") == "alignment_review"]
+
+
+def _same_word(item, row):
+    return all(item.get(key) is not None and item[key] == row.get(key)
+               for key in ("word_id", "start_offset", "expected"))
+
+
 def recommended_practice(article: dict, first: dict, retries: list[dict]) -> list[dict]:
     segments = article["retry_segments"]
     targets = defaultdict(list)
-    for finding in _issues(first):
+    for finding in _practice_items(first):
         segment = _segment_for(segments, finding)
         if segment is not None:
             targets[segment["id"]].append(finding)
@@ -41,17 +51,28 @@ def recommended_practice(article: dict, first: dict, retries: list[dict]) -> lis
         latest = next((retry for retry in reversed(retries)
                        if retry.get("retry_segment_id") == segment["id"] or
                        (retry.get("start_offset"), retry.get("end_offset")) == (segment["start"], segment["end"])), None)
-        if (latest and _recorded_model(first) is not None and _recorded_model(first) == _recorded_model(latest)
+        if (latest and latest.get("first_attempt_id", first["attempt_id"]) == first["attempt_id"]
+                and latest.get("version_id") == first.get("version_id")
+                and _recorded_model(first) is not None and _recorded_model(first) == _recorded_model(latest)
                 and first.get("assessment_version") == latest.get("assessment_version")
                 and latest.get("recognized_words") and isinstance(latest.get("findings"), list)):
             original = issues
-            issues = _issues(latest)
-            unresolved = {row["expected"] for row in latest.get("comparison", [])
-                          if row.get("retry_status") == "unconfirmed"}
-            represented = {item.get("expected") for item in issues}
-            issues += [item for item in original if item.get("expected") in unresolved - represented]
-            if latest.get("findings_version", 1) < first.get("findings_version", 1):
-                issues += [item for item in original if item["kind"] != "suspected_omission"]
+            issues = _practice_items(latest)
+            older = latest.get("findings_version", 1) < first.get("findings_version", 1)
+            for item in original:
+                if item["kind"] == "alignment_review":
+                    if any(_same_word(item, other) for other in issues):
+                        continue
+                    if not older and any(_same_word(item, row) and row.get("retry_status") == "matched"
+                                         for row in latest.get("comparison", [])):
+                        continue
+                    issues.append(item)
+                elif older and item["kind"] != "suspected_omission":
+                    issues.append(item)
+                elif (any(row.get("retry_status") == "unconfirmed" and row["expected"] == item.get("expected")
+                          for row in latest.get("comparison", []))
+                      and not any(other.get("expected") == item.get("expected") for other in issues)):
+                    issues.append(item)
         if not issues:
             continue
         queues.append({

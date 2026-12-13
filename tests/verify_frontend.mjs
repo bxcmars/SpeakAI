@@ -231,7 +231,7 @@ async function verifyShortSentenceScoring() {
     assert.equal(response.status, 200);
     const result = await response.json();
     assert.equal(result.score_scope, 'short_sentence');
-    return { id, firstId, audio, result, utterance: record.id };
+    return { id, firstId, audio, result, utterance: record.id, reference };
   }
 
   let fallback;
@@ -287,6 +287,9 @@ async function verifyShortSentenceScoring() {
         await page.click('.acoustic-details summary');
         await page.click('.acoustic-details .finding button');
         await until(() => page.evaluate('document.querySelector(".acoustic-panel .clip-player")?.currentTime > 0'), 'real short phone replay');
+        await page.click('.practice-cue summary');
+        await page.click('.practice-cue button');
+        await until(() => page.evaluate('Array.from(document.querySelectorAll(".acoustic-panel audio")).some(a => a.src.includes("/words/") && a.currentTime > 0)'), 'target demo');
       }
       if (label === 'without-calibration' && process.env.SPEAKAI_PRONUNCIADA_REFERENCE === '1') {
         await page.waitFor('.pronunciada-reference dd');
@@ -300,6 +303,29 @@ async function verifyShortSentenceScoring() {
       await page.evaluate('document.querySelector(".acoustic-details[open]")?.removeAttribute("open"); '
         + 'document.querySelector(".acoustic-panel").scrollIntoView({block: "center"}); true');
       await page.screenshot('official-short-' + label);
+    }
+    if (missingCalibration && process.env.SPEAKAI_PRONUNCIADA_REFERENCE === undefined
+        && process.env.SPEAKAI_PRONUNCIADA_CACHE && !process.env.SPEAKAI_PRONUNCIADA_SHADOW) {
+      const article = await saveExample('One sentence first reading', missingCalibration.reference);
+      const body = new FormData();
+      body.set('file', new Blob([readFileSync(missingCalibration.audio)], {type: 'audio/wav'}), 'short.wav');
+      body.set('article_id', article.article_id);
+      body.set('version_id', article.version_id);
+      const first = await (await fetch(base + '/api/attempts', {method: 'POST', body})).json();
+      assert.equal(first.scope, 'article');
+      const path = base + '/api/attempts/' + first.attempt_id + '/pronunciada';
+      await page.evaluate('location.hash = ' + JSON.stringify('#training?attempt=' + first.attempt_id));
+      await until(() => page.evaluate('document.querySelector(".report-content select")?.value === '
+        + JSON.stringify(first.attempt_id)), 'single-sentence first reading');
+      await page.waitFor('.pronunciada-reference button');
+      assert.equal((await (await fetch(path)).json()).reason, 'no_receipt');
+      await page.click('.pronunciada-reference button');
+      await page.waitFor('.pronunciada-reference dd');
+      const preview = await (await fetch(path)).json();
+      assert.equal(preview.origin, 'single_sentence_article');
+      assert.equal(preview.dimensions.pronunciation_accuracy.tier, 'reference');
+      assert.equal(preview.dimensions.overall.tier, 'unavailable');
+      assert.equal(await page.has('.radar-chart'), false);
     }
     return { officialFallback: fallback.utterance, fallbackReason: fallback.result.score_reason,
       officialAwaitingCalibration: missingCalibration?.utterance,
@@ -358,6 +384,7 @@ async function verifyAmbiguousReading() {
       await page.evaluate('location.hash = ' + JSON.stringify('#training?attempt=' + row.attempt_id));
       await until(() => page.evaluate('document.querySelector(".report-content select")?.value === '
         + JSON.stringify(row.attempt_id)), 'paired report');
+      if (row === retry) assert.match(await page.evaluate('document.querySelector(".retry-summary").textContent'), /重读转写匹配 [1-9]/);
       const labels = row === first ? [['疑似漏读或词时间偏移，需核听', finding.audio_url]]
         : [['首读', item.first_context_audio_url], ['重读', item.retry_context_audio_url]];
       for (const [label, path] of labels) {
@@ -367,6 +394,13 @@ async function verifyAmbiguousReading() {
         await until(() => page.evaluate('Array.from(document.querySelectorAll(".clip-player")).some(a => a.src.endsWith('
           + JSON.stringify(path) + ') && a.currentTime > 0)'), label + ' clip');
         await page.evaluate('document.querySelector(' + JSON.stringify(button) + ').scrollIntoView({block:"center"})');
+      }
+      if (row === retry) {
+        await page.click('.compare-clips');
+        for (const path of [item.first_context_audio_url, '/words/', item.retry_context_audio_url]) {
+          await until(() => page.evaluate('Array.from(document.querySelectorAll(".clip-player")).some(a => a.src.includes('
+            + JSON.stringify(path) + ') && !a.paused && a.currentTime > 0)'), 'continuous comparison ' + path);
+        }
       }
       await page.screenshot(row === first ? 'review-first' : 'review-retry');
     }
@@ -600,6 +634,10 @@ try {
     await page.waitFor('.insight-chart');
     await page.waitFor('.recommendation-list .finding a');
     assert.match(await page.evaluate('document.querySelector(".recommendation-list").textContent'), /疑似漏读/);
+    await page.click('.recommendation-list .finding button:last-child');
+    await page.click('.recommendation-list details summary');
+    await page.click('.recommendation-list details .finding button:last-child');
+    assert.equal(await page.has('.recommendation-list details'), false);
     await page.screenshot('records');
     assert.equal(await page.evaluate('new Set([...document.querySelectorAll(".comparison-form select")].slice(1).map(select => select.value)).size'), 2);
     await page.click('.comparison-form .primary');

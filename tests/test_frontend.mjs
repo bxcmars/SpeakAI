@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { practiceCue, retrySummary } from '../web/app/practice.mjs';
 import { countReadingTokens, dailyDurations, findRetrySegment, parseRoute, partitionText, readingParts, routeFor } from '../web/app/model.mjs';
 
 test('history routes preserve a retry segment at character offset zero', () => {
@@ -53,4 +54,16 @@ test('recording preflight follows server tokens and exact retry boundaries', () 
   assert.equal(countReadingTokens(parts), 5);
   assert.equal(countReadingTokens(parts, { start: 14, end: 24 }), 2);
   assert.equal(countReadingTokens(parts, { start: 26, end: 27 }), 1);
+});
+
+test('practice targets are dictionary cues and comparisons are tied to a first reading', () => {
+  assert.match(practiceCue('TH'), /θ.*thin/);
+  assert.equal(practiceCue('unknown'), null);
+  const first = { attempt_id: 'first', article_id: 7, version_id: 5 };
+  const retry = { scope: 'sentence', article_id: 7, version_id: 5, first_attempt_id: 'first',
+    comparison: ['matched', 'unconfirmed', 'suspected_omission'].map(retry_status => ({ retry_status })) };
+  assert.match(retrySummary(first, retry), /匹配 1 处.*疑似漏读 1 处.*待核听 1 处.*不能证明/);
+  for (const change of [{version_id: 6}, {article_id: 3}, {first_attempt_id: 'other'}, {comparison: []}]) {
+    assert.equal(retrySummary(first, { ...retry, ...change }), null);
+  }
 });
