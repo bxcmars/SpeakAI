@@ -51,7 +51,7 @@ def start(shell, run, label, *, overrides=None):
     environment["Path"] = str(Path(sys.executable).parent) + os.pathsep + os.environ["Path"]
     environment.update(overrides or {})
     with (run / f"{label}.log").open("wb") as output:
-        app = subprocess.Popen([shell, "-NoProfile", "-File", str(ROOT / "scripts/start-local.ps1"),
+        app = subprocess.Popen([shell, "-NoProfile", "-File", str(ROOT / "tests/start-fixture.ps1"),
                                 "-Port", str(port)], cwd=ROOT, env=environment, stdout=output, stderr=subprocess.STDOUT)
         try:
             deadline = monotonic() + 12

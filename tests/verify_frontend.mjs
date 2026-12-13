@@ -75,7 +75,7 @@ async function until(check, description, timeout = 20000) {
   throw new Error('Timed out waiting for ' + description);
 }
 async function server(label) {
-  const process = start(shell, ['-NoProfile', '-File', join(root, 'scripts/start-local.ps1'), '-Port', String(port)], label + '.log', { env });
+  const process = start(shell, ['-NoProfile', '-File', join(root, 'tests/start-fixture.ps1'), '-Port', String(port)], label + '.log', { env });
   try {
     await until(async () => (await fetch(base + '/api/health').catch(() => null))?.ok, 'service health');
     return process;
