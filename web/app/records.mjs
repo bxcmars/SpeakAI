@@ -227,6 +227,8 @@ export async function showRecords(root, { reload }) {
   root.replaceChildren(layout);
   let dateRange = '7';
   let shown = 12;
+  let showRetries = false;
+  let selectedReading;
   let articles;
   let history;
   let compare;
@@ -246,16 +248,36 @@ export async function showRecords(root, { reload }) {
     const cutoff = new Date();
     if (dateRange !== 'all') cutoff.setDate(cutoff.getDate() - Number(dateRange) + 1);
     const firstDay = localDay(cutoff);
-    const records = dateRange === 'all' ? history : history.filter(record =>
-      record.created_at && localDay(new Date(record.created_at)) >= firstDay);
+    const inRange = record => dateRange === 'all' || (record.created_at && localDay(new Date(record.created_at)) >= firstDay);
+    const firsts = history.filter(inRange);
+    const retries = history.flatMap(parent => parent.retries.map(retry => ({
+      ...retry, title: parent.title, article_id: parent.article_id, version: parent.version,
+      version_id: parent.version_id, deleted: parent.deleted,
+    }))).filter(inRange).sort(recentFirst);
+    const records = showRetries ? retries : firsts;
     const stats = el('div', 'stats record-stats');
-    const elapsed = records.reduce((total, item) => total + (Number.isFinite(item.duration_seconds) ? item.duration_seconds : 0), 0);
-    stats.append(stat('练习过的文章', new Set(records.map(item => item.article_id)).size + ' 篇', 'book'),
-      stat('累计首读时长', duration(elapsed), 'clock', 'green'),
-      stat('整篇首读', records.length + ' 次', 'mic', 'blue'));
+    const elapsed = [...firsts, ...retries].reduce((total, item) => total + (Number.isFinite(item.duration_seconds) ? item.duration_seconds : 0), 0);
+    stats.append(stat('练习过的文章', new Set([...firsts, ...retries].map(item => item.article_id)).size + ' 篇', 'book'),
+      stat('累计朗读时长', duration(elapsed), 'clock', 'green'),
+      stat('首读 / 重读', firsts.length + ' / ' + retries.length + ' 次', 'mic', 'blue'));
+    const insights = insightsPanel(articles, history, dateRange, selectedReading, row => { selectedReading = row; });
     const list = panel('练习记录', 'clock');
+    const kinds = el('div', 'date-tabs record-kinds');
+    for (const [retry, label] of [[false, '首读 ' + firsts.length], [true, '重读 ' + retries.length]]) {
+      const tab = button(label, null, 'date-tab');
+      tab.setAttribute('aria-pressed', String(showRetries === retry));
+      tab.addEventListener('click', () => {
+        showRetries = retry;
+        shown = 12;
+        render();
+        body.querySelector('.record-kinds [aria-pressed=true]').focus({ preventScroll: true });
+      });
+      kinds.append(tab);
+    }
+    list.append(kinds);
     if (!records.length) {
-      list.append(statusBox('这个时间范围还没有练习', '录下第一次朗读后，可以从这里打开报告和重读。', 'book',
+      list.append(statusBox(showRetries ? '这个时间范围还没有重读' : '这个时间范围还没有首读',
+        showRetries ? '从首读记录进入专项训练，选择一个句段重读。' : '首读和重读按各自的录音日期显示。', 'book',
         link('去朗读训练', '#training', 'arrow', 'button primary')));
     } else {
       for (const item of records.slice(0, shown)) {
@@ -263,11 +285,21 @@ export async function showRecords(root, { reload }) {
         const glyph = el('span', 'record-icon');
         glyph.append(icon('file'));
         const identity = el('div', 'record-title');
-        identity.append(el('strong', '', item.title), el('span', 'muted', '第 ' + item.version + ' 版 · 整篇首读'
+        identity.append(el('strong', '', item.title), el('span', 'muted', '第 ' + item.version + ' 版 · ' + (showRetries ? '重读' : '整篇首读')
           + (item.retry_count ? ' · ' + item.retry_count + ' 次重读' : '') + (item.deleted ? ' · 文章已删除' : '')));
+        if (item.sentence_text) identity.append(el('span', 'retry-excerpt', item.sentence_text));
+        if (!item.deleted) {
+          const practiceHere = button('专项训练', 'target', 'record-practice');
+          practiceHere.addEventListener('click', () => {
+            selectedReading = history.find(entry => entry.attempt_id === (item.first_attempt_id ?? item.attempt_id));
+            insights.selectReading(selectedReading);
+            insights.scrollIntoView({ block: 'start' });
+          });
+          identity.append(practiceHere);
+        }
         const timestamp = el('span', 'record-date', formatDate(item.created_at));
         const time = el('span', 'record-duration', duration(item.duration_seconds));
-        const open = link('查看报告', routeFor('training', { article: item.article_id, attempt: item.attempt_id }), 'play');
+        const open = link(showRetries ? '查看重读' : '查看报告', routeFor('training', { article: item.article_id, attempt: item.attempt_id }), 'play');
         row.append(glyph, identity, timestamp, time, open);
         list.append(row);
       }
@@ -279,7 +311,7 @@ export async function showRecords(root, { reload }) {
     }
     compare = comparisonPanel(history, articles);
     compare.id = 'comparison';
-    body.replaceChildren(stats, trend(records), list, insightsPanel(articles, history, dateRange), compare);
+    body.replaceChildren(stats, trend(firsts), list, insights, compare);
   }
 
   render();
@@ -289,7 +321,7 @@ export async function showRecords(root, { reload }) {
     history = [];
     for (let index = 0; index < articles.length; index += 8) {
       const group = articles.slice(index, index + 8);
-      const records = await Promise.all(group.map(async article => (await allHistory(article.article_id))
+      const records = await Promise.all(group.map(async article => (await allHistory(article.article_id, true))
         .map(record => ({ ...record, deleted: Boolean(article.deleted) }))));
       history.push(...records.flat());
     }

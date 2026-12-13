@@ -364,3 +364,15 @@ dialog::backdrop { background: rgb(28 26 48 / 40%); }
   .word-review, .reading-tip { padding-inline: 14px; }
   .review-buttons .button { flex: 1 0 42%; min-height: 40px; }
 }
+
+.record-kinds { margin: 4px 0 10px; }
+.record-title .retry-excerpt { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--strong); }
+.record-practice { display: inline-flex; align-items: center; gap: 5px; justify-self: start; width: fit-content; padding: 4px 0; border: 0; background: transparent; font-weight: 600; font-size: 13px; color: var(--brand-dark); }
+.record-practice:hover { text-decoration: underline; }
+.record-practice svg { width: 15px; height: 15px; }
+.practice-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.practice-heading select { width: auto; max-width: 100%; }
+.recommendation-list .focus-task { box-shadow: inset 3px 0 var(--brand); padding-left: 16px; }
+.focus-task .mark-focus { background: var(--brand-soft); color: var(--brand-dark); }
+.focus-task .mark-focus svg { fill: currentColor; }
+.recommendation-list audio { width: 100%; min-width: 0; }

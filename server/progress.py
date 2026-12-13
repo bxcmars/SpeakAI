@@ -35,7 +35,7 @@ def _same_word(item, row):
                for key in ("word_id", "start_offset", "expected"))
 
 
-def recommended_practice(article: dict, first: dict, retries: list[dict]) -> list[dict]:
+def recommended_practice(article: dict, first: dict, retries: list[dict], *, limit=8) -> list[dict]:
     segments = article["retry_segments"]
     targets = defaultdict(list)
     for finding in _practice_items(first):
@@ -81,7 +81,7 @@ def recommended_practice(article: dict, first: dict, retries: list[dict]) -> lis
             "issues": [{"kind": item["kind"], "expected": item.get("expected"), "spoken": item.get("spoken"),
                         "audio_url": item.get("audio_url")} for item in issues],
         })
-    return sorted(queues, key=lambda row: (-len(row["issues"]), row["segment_id"]))[:8]
+    return sorted(queues, key=lambda row: (-len(row["issues"]), row["segment_id"]))[:limit]
 
 
 def _measure(value) -> float | None:

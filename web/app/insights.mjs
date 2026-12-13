@@ -51,7 +51,7 @@ function trend(points, name, key) {
   return svg;
 }
 
-export function insightsPanel(articles, history, dateRange) {
+export function insightsPanel(articles, history, dateRange, initial, onSelection) {
   const result = panel('专项训练与能力变化', 'target');
   result.id = 'practice-insights';
   result.classList.add('insights-panel');
@@ -68,7 +68,10 @@ export function insightsPanel(articles, history, dateRange) {
   const metric = select('能力变化指标', metrics);
   const queue = el('section', 'recommendation-list');
   const historyView = el('div', 'insight-history');
-  chooser.append(article, version);
+  const reading = select('选择首读记录', []);
+  const filter = select('筛选专项任务', [['all', '全部任务'], ['focus', '重点练习'], ...Object.entries(names)]);
+  let shown = 6;
+  chooser.append(article, version, reading);
   result.append(chooser, queue, historyView);
   let latest;
   let request;
@@ -85,6 +88,16 @@ export function insightsPanel(articles, history, dateRange) {
     const choices = select('', [['', '当前文章版本'], ...Array.from(options)]);
     version.replaceChildren(...choices.children);
     version.selectedIndex = 0;
+  }
+
+  function updateReadings(preferred) {
+    const versionId = version.value || articles.find(item => String(item.article_id) === article.value)?.version_id;
+    const rows = history.filter(row => String(row.article_id) === article.value && String(row.version_id) === String(versionId));
+    const choices = rows.map((row, index) => [row.attempt_id,
+      '首读 ' + (rows.length - index) + ' · ' + formatDate(row.created_at) + ' · 重读 ' + row.retry_count + ' 次']);
+    reading.replaceChildren(...select('', choices.length ? choices : [['', '本版暂无首读']]).children);
+    reading.disabled = !rows.length;
+    reading.value = rows.find(row => row.attempt_id === preferred)?.attempt_id ?? rows[0]?.attempt_id ?? '';
   }
 
   function updateHistory() {
@@ -114,19 +127,38 @@ export function insightsPanel(articles, history, dateRange) {
   function practiceQueue(selected) {
     const hidden = el('details', 'trend-details');
     queue.querySelector('audio')?.pause();
-    queue.replaceChildren(el('h3', '', '建议优先重读'));
+    const heading = el('div', 'practice-heading');
+    const counts = el('h3');
+    heading.append(counts, filter);
+    queue.replaceChildren(heading);
     if (!latest.recommendations.length) queue.append(el('p', 'muted', selected?.deleted
       ? '恢复文章后即可继续专项练习。' : '这个版本目前没有建议重读的句段。'));
     const replay = el('audio', 'clip-player');
     replay.controls = true;
     replay.hidden = true;
-    const note = el('p', 'muted', '先核听原声，再决定是否重读。暂时跳过的句段保存在本浏览器，可随时恢复。');
+    const note = el('p', 'muted', '先核听原声，再决定是否重读。重点和跳过标记仅保存在本浏览器，按首读记录分别保存。');
     let skipped = 0;
-    for (const suggestion of latest.recommendations) {
-      const id = ['speakai.skip', suggestion.version_id, suggestion.attempt_id, suggestion.segment_id].join('.');
+    const tasks = latest.recommendations.map(suggestion => {
+      const key = [suggestion.version_id, suggestion.attempt_id, suggestion.segment_id].join('.');
+      const id = 'speakai.skip.' + key;
+      const pin = 'speakai.focus.' + key;
       let skip = false;
-      try { skip = localStorage.getItem(id) === '1'; } catch { /* Browsing without storage still allows practice. */ }
-      const row = el('div', 'finding');
+      let focus = false;
+      try {
+        skip = localStorage.getItem(id) === '1';
+        focus = localStorage.getItem(pin) === '1';
+      } catch { /* Practice is available without storage. */ }
+      return { suggestion, id, pin, skip, focus };
+    }).sort((a, b) => Number(b.focus) - Number(a.focus));
+    const active = tasks.filter(task => !task.skip);
+    counts.textContent = '待核听 ' + active.length + ' 段 · 重点 ' + active.filter(task => task.focus).length + ' 段';
+    filter.disabled = !tasks.length;
+    const matching = active.filter(task => filter.value === 'all' || (filter.value === 'focus'
+      ? task.focus : task.suggestion.issues.some(issue => issue.kind === filter.value)));
+    if (!matching.length && tasks.length) queue.append(el('p', 'muted', active.length
+      ? '没有符合筛选条件的句段，可切换至全部任务。' : '所有句段均已跳过，可在下方恢复。'));
+    for (const { suggestion, id, pin, skip, focus } of [...matching.slice(0, shown), ...tasks.filter(task => task.skip)]) {
+      const row = el('div', 'finding' + (focus && !skip ? ' focus-task' : ''));
       const words = Array.from(new Set(suggestion.issues.map(issue =>
         [names[issue.kind], issue.expected || issue.spoken].filter(Boolean).join(' · '))));
       row.append(el('strong', '', suggestion.text), el('p', '', words.join('、')));
@@ -148,6 +180,22 @@ export function insightsPanel(articles, history, dateRange) {
         });
         row.append(listen);
       }
+      if (!skip) {
+        const mark = button(focus ? '取消重点' : '设为重点', 'star', 'button secondary slim mark-focus');
+        mark.setAttribute('aria-pressed', String(focus));
+        mark.addEventListener('click', () => {
+          try {
+            if (focus) localStorage.removeItem(pin);
+            else localStorage.setItem(pin, '1');
+          } catch {
+            note.textContent = '本浏览器无法保存重点标记。';
+            return;
+          }
+          practiceQueue(selected);
+          filter.focus({ preventScroll: true });
+        });
+        row.append(mark);
+      }
       const toggle = button(skip ? '恢复练习' : '暂时跳过', null, 'button secondary slim');
       toggle.addEventListener('click', () => {
         try {
@@ -164,6 +212,11 @@ export function insightsPanel(articles, history, dateRange) {
       if (skip) skipped++;
       (skip ? hidden : queue).append(row);
     }
+    if (matching.length > shown) {
+      const more = button('再看 ' + Math.min(6, matching.length - shown) + ' 个句段', 'chevron');
+      more.addEventListener('click', () => { shown += 6; practiceQueue(selected); });
+      queue.append(more);
+    }
     if (latest.recommendations.length) queue.append(note);
     if (skipped) {
       hidden.prepend(el('summary', '', '已跳过 ' + skipped + ' 个句段'));
@@ -173,6 +226,9 @@ export function insightsPanel(articles, history, dateRange) {
 
   async function load() {
     request?.abort();
+    filter.value = 'all';
+    shown = 6;
+    onSelection?.(history.find(row => row.attempt_id === reading.value));
     const controller = new AbortController();
     request = controller;
     latest = null;
@@ -181,7 +237,7 @@ export function insightsPanel(articles, history, dateRange) {
     queue.replaceChildren(el('p', 'muted', '正在读取该版本的练习…'));
     historyView.replaceChildren();
     try {
-      const info = await getInsights(article.value, version.value, controller.signal);
+      const info = await getInsights(article.value, version.value, controller.signal, reading.value);
       if (controller.signal.aborted || !result.isConnected) return;
       latest = info;
       practiceQueue(selected);
@@ -194,10 +250,24 @@ export function insightsPanel(articles, history, dateRange) {
     }
   }
 
-  article.addEventListener('change', () => { updateVersions(); load(); });
-  version.addEventListener('change', load);
+  article.addEventListener('change', () => { updateVersions(); updateReadings(); load(); });
+  version.addEventListener('change', () => { updateReadings(); load(); });
+  reading.addEventListener('change', load);
+  filter.addEventListener('change', () => {
+    shown = 6;
+    practiceQueue(articles.find(item => String(item.article_id) === article.value));
+    filter.focus({ preventScroll: true });
+  });
   metric.addEventListener('change', updateHistory);
-  updateVersions();
-  load();
+  result.selectReading = row => {
+    if (row) article.value = String(row.article_id);
+    updateVersions();
+    if (row && Array.from(version.options).some(option => option.value === String(row.version_id))) {
+      version.value = String(row.version_id);
+    }
+    updateReadings(row?.attempt_id);
+    load();
+  };
+  result.selectReading(initial);
   return result;
 }

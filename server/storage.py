@@ -214,7 +214,7 @@ class ArticleStore:
                 ON CONFLICT (attempt_id) DO UPDATE SET result = excluded.result
                 """, (attempt_id, result))
 
-    def list_first_readings(self, article_id: int, before: int | None) -> dict | None:
+    def list_first_readings(self, article_id: int, before: int | None, *, include_retries=False) -> dict | None:
         with closing(self._connect()) as db:
             if db.execute("SELECT 1 FROM articles WHERE id = ?", (article_id,)).fetchone() is None:
                 return None
@@ -234,10 +234,26 @@ class ArticleStore:
                 """,
                 (article_id, before, before, _HISTORY_PAGE_SIZE + 1),
             ).fetchall()
+            by_parent = {}
+            if include_retries and rows:
+                ids = [row["attempt_id"] for row in rows[:_HISTORY_PAGE_SIZE]]
+                placeholders = ",".join("?" for _ in ids)
+                for item in db.execute(f"""
+                    SELECT r.first_attempt_id, a.id AS attempt_id,
+                           json_extract(a.report, '$.created_at') AS created_at,
+                           json_extract(a.report, '$.duration_seconds') AS duration_seconds,
+                           json_extract(a.report, '$.sentence_text') AS sentence_text
+                    FROM attempt_retries r JOIN attempts a ON a.id = r.attempt_id
+                    JOIN attempts parent ON parent.id = r.first_attempt_id AND parent.version_id = a.version_id
+                    WHERE r.first_attempt_id IN ({placeholders}) ORDER BY a.rowid DESC
+                """, ids):
+                    by_parent.setdefault(item["first_attempt_id"], []).append(dict(item))
         summaries = []
         for row in rows[:_HISTORY_PAGE_SIZE]:
             summary = dict(row)
             summary.pop("cursor")
+            if include_retries:
+                summary["retries"] = by_parent.get(summary["attempt_id"], [])
             summaries.append(summary)
         next_before = rows[_HISTORY_PAGE_SIZE - 1]["cursor"] if len(rows) > _HISTORY_PAGE_SIZE else None
         return {"attempts": summaries, "next_before": next_before}
