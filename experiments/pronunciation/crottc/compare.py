@@ -204,6 +204,23 @@ def compare_devices(trials, gpu, cpu):
     return results
 
 
+def frozen_trials(manifest):
+    public = [{k: r[k] for k in ("id", "speaker", "reference", "sha256")} for r in manifest if r["reference"]]
+    if sha256(json.dumps(public, sort_keys=True).encode()).hexdigest() != PUBLIC_INPUTS:
+        raise ValueError("Frozen public inputs changed")
+    trials = list(cases())
+    if {r["id"]: r["speaker"] for r in trials} != {r["id"]: r["speaker"] for r in public}:
+        raise ValueError("Baseline cases or speakers changed")
+    check = json.loads((REPORTS / "holdout-v1.json").read_text(encoding="utf-8"))
+    result = confusion([dict(tag=p["tag"], baseline=p["score"] <= THRESHOLD)
+                        for case in trials if case["group"] != "epa" for p in case["gold"]
+                        if p.get("score") is not None], "baseline")
+    if (THRESHOLD != check["threshold_le"] or any(result[k] != v
+            for k, v in check["pooled"]["counts"].items())):
+        raise ValueError("Paired comparison does not reproduce PR #26")
+    return public, trials
+
+
 def evaluate(run, cpu_public=None):
     raw = read_rows(run)
     manifest = json.loads((OUTPUT / "inputs.json").read_text(encoding="utf-8"))
@@ -212,12 +229,7 @@ def evaluate(run, cpu_public=None):
         whole = {"status": "failed" if raw["P05"].get("failed") else "returned"}
     else:
         whole = {"status": "not_measured"}
-    public = [{k: r[k] for k in ("id", "speaker", "reference", "sha256")} for r in manifest if r["reference"]]
-    if sha256(json.dumps(public, sort_keys=True).encode()).hexdigest() != PUBLIC_INPUTS:
-        raise ValueError("Frozen public inputs changed")
-    trials = list(cases())
-    if {r["id"]: r["speaker"] for r in trials} != {r["id"]: r["speaker"] for r in public}:
-        raise ValueError("Baseline cases or speakers changed")
+    public, trials = frozen_trials(manifest)
     data = {"whole_gpu": whole}
     for path in ("main", "ctc"):
         results = [evaluate_case(r, raw[r["id"]] if path == "main" else ctc_result(raw[r["id"]]))
@@ -229,13 +241,6 @@ def evaluate(run, cpu_public=None):
                                       sha256=raw[row["id"]]["sha256"], threshold=THRESHOLD,
                                       release=False, details=[dict(p, status=audit_status(p)) for p in row["details"]]),
                                  allow_nan=False), file=out)
-    check = json.loads((REPORTS / "holdout-v1.json").read_text(encoding="utf-8"))
-    result = confusion([dict(tag=p["tag"], baseline=p["score"] <= THRESHOLD)
-                        for case in trials if case["group"] != "epa" for p in case["gold"]
-                        if p.get("score") is not None], "baseline")
-    if (THRESHOLD != check["threshold_le"] or any(result[k] != v
-            for k, v in check["pooled"]["counts"].items())):
-        raise ValueError("Paired comparison does not reproduce PR #26")
     data["goals"] = GOALS
     data["checks"] = {group: gates(data["main"][group]["predicted"]) for group in ("epa", "upstream6")}
     data["release"] = False

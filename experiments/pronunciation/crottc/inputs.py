@@ -38,8 +38,8 @@ def corpus(private):
     cases = json.loads((REPORTS / "product-six-microphones.json").read_text(encoding="utf-8-sig"))["cases"]
     for key in ("P01", "P02", "P03", "P04", "P06", "P05"):
         path = Path("local/audio/attempts") / cases[key]["attempt_id"] / "reading.wav"
-        yield key, "local", None, path
         if key != "P05":
+            yield key, "local", None, path
             continue
         receipt = json.loads((REPORTS / "E031-audit/P05.json").read_text(encoding="utf-8"))
         for i, window in enumerate(receipt["article"]["windows"]):
