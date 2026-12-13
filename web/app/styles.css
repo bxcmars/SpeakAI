@@ -398,7 +398,7 @@ dialog::backdrop { background: rgb(28 26 48 / 40%); }
   .bank-row select { justify-self: start; }
 }
 
-.page-records .rail {
+.rail {
   position: sticky;
   top: 76px;
   align-self: start;
@@ -407,8 +407,20 @@ dialog::backdrop { background: rgb(28 26 48 / 40%); }
   z-index: 2;
 }
 .page-records .rail-link { flex-shrink: 0; }
+@media (width > 965px) {
+  .rail > .primary { flex-shrink: 0; }
+  .rail-list {
+    min-height: 60px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-gutter: stable;
+    overscroll-behavior-y: contain;
+  }
+}
 @media (max-width: 965px) {
-  .page-records .rail { height: auto; justify-content: space-evenly; }
+  .rail { height: auto; }
+  .page-library .rail, .page-training .rail { position: static; overflow: visible; z-index: auto; }
+  .page-records .rail { justify-content: space-evenly; }
 }
 @media (max-width: 540px) {
   .page-records .rail { top: 62px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }

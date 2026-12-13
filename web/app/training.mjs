@@ -36,12 +36,17 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   let first = initial;
   if (first?.scope === 'sentence') first = await getAttempt(first.first_attempt_id);
   const articleId = first?.article_id ?? route.article ?? articles[0]?.article_id;
-  for (const article of articles.slice(0, 10)) {
+  for (const article of articles) {
     const item = link(article.title, routeFor('training', { article: article.article_id }), 'file', 'rail-link');
     if (String(article.article_id) === String(articleId)) item.setAttribute('aria-current', 'true');
     navigation.append(item);
   }
   navigation.append(link('打开文章库', '#library', 'arrow', 'rail-link library-link'));
+  const current = navigation.querySelector('[aria-current]');
+  if (current && navigation.scrollHeight > navigation.clientHeight) {
+    const offset = current.getBoundingClientRect().bottom - navigation.getBoundingClientRect().bottom;
+    if (offset > 0) navigation.scrollTop = Math.ceil(offset);
+  }
   if (articles.length) {
     const chooser = select('选择练习文章', articles.map(item => [item.article_id, item.title]));
     chooser.classList.add('mobile-article-select');

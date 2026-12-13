@@ -194,6 +194,34 @@ async function browser(label, audioFile, run) {
   }
 }
 
+async function checkFixedRail(page, section) {
+  await page.viewport(1280, 420);
+  const result = await page.evaluate(`(() => {
+    const rail = document.querySelector('.rail');
+    const list = rail.querySelector('.rail-list');
+    const top = node => node.getBoundingClientRect().top;
+    const initial = top(rail);
+    window.scrollTo(0, document.body.scrollHeight);
+    const scrolled = window.scrollY;
+    const after = top(rail);
+    const button = top(rail.querySelector('.primary'));
+    list.scrollTop = list.scrollHeight;
+    const last = list.lastElementChild.getBoundingClientRect();
+    const visible = last.bottom <= list.getBoundingClientRect().bottom + 1;
+    const independent = button === top(rail.querySelector('.primary')) && window.scrollY === scrolled;
+    const moved = list.scrollTop;
+    window.scrollTo(0, 0);
+    list.scrollTop = 0;
+    return { initial, after, scrolled, visible, independent, moved };
+  })()`);
+  assert.ok(result.scrolled > 0, section + ' must have scrollable content');
+  assert.equal(result.initial, 76);
+  // Scroll offsets round to whole pixels at the bottom of a fractional-height grid.
+  assert.equal(Math.round(result.after), result.initial);
+  assert.ok(result.visible && result.independent);
+  if (section === 'training') assert.ok(result.moved > 0);
+}
+
 async function checkRecordWidths(page) {
   for (const width of [1920, 1440]) {
     await page.viewport(width, 760);
@@ -807,6 +835,10 @@ try {
         await page.waitFor(ready);
         const overflow = await page.evaluate('document.documentElement.scrollWidth > window.innerWidth');
         assert.equal(overflow, false, width + 'px ' + section + ' overflow');
+        if (width === 1280 && section !== 'records') {
+          await checkFixedRail(page, section);
+          await page.viewport(width, height);
+        }
         layouts.push(width + '×' + height + ' ' + section);
         if (width === 390 && section === 'training') await page.screenshot('training-mobile');
       }
