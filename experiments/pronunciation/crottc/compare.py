@@ -242,8 +242,6 @@ def evaluate(run, cpu_public=None):
 
 
 if __name__ == "__main__":
-    from .tables import render
-
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", default="gpu-full")
     parser.add_argument("--cpu", help="Optional serial P01–P06 benchmark stem")
@@ -268,5 +266,4 @@ if __name__ == "__main__":
         data["inputs"][cpu.name] = digest(cpu)
     output = OUTPUT / (args.run + "-summary")
     output.with_suffix(".json").write_text(json.dumps(data, indent=2, allow_nan=False), encoding="utf-8")
-    output.with_suffix(".md").write_text(render(data), encoding="utf-8")
-    print(output)
+    print(output.with_suffix(".json"))

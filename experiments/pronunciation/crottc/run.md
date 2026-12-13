@@ -1,0 +1,110 @@
+# E032 复现步骤
+
+在已按 [PR #26 复现说明](../pronunciada-reading-review.md)准备好的 Windows 11 项目根目录操作。按项目约定确认下载位置。本轮在 D 盘 SpeakAI 项目的 `local` 内分别使用 `models\crottc-if`、`cache\E032`、`data\pronunciation\public\E032`。运行前核对[来源与授权记录](sources.json)和[预案](protocol.md)。远程下载和离线推理分开执行。
+
+## 1．核对项目与数据前置条件
+
+```powershell
+Set-Location D:\Homework\SpeakAI
+conda activate SpeakAI
+git status -sb
+git rev-parse HEAD
+git merge-base HEAD 6d5f1761ff49fff5ef3175608547290332a52433
+python -V
+python -B -m pip check
+$env:PYTHONUTF8 = '1'
+$e = (New-Item -ItemType Directory -Force local/cache/E032).FullName
+$env:TEMP = $e
+$env:TMP = $e
+$env:PIP_CACHE_DIR = "$e/pip"
+$env:PIP_DISABLE_PIP_VERSION_CHECK = '1'
+$env:HF_HOME = "$e/hf"
+$env:TORCH_HOME = "$e/torch"
+$env:MPLCONFIGDIR = "$e/mpl"
+$env:NUMBA_CACHE_DIR = "$e/numba"
+$env:PYTHONNOUSERSITE = '1'
+$py = "$e/venv/Scripts/python.exe"
+```
+
+合并基点应为 PR #26 的 `6d5f1761ff49fff5ef3175608547290332a52433`。本轮主环境 Python 3.12.16，原项目依赖检查通过。公开对照依赖此前的 L2-ARCTIC pilot、holdout、逐音素 predictions.jsonl、holdout-v1.json、MFA v3.0.0 美式 ARPA 词典和 Pronunciada 模型缓存。缺失时按[公开验证](../pronunciada-public-validation.md)和[独立说话者流程](../pronunciada-reading-review.md)准备。个人回放还需要 product-six-microphones.json、对应的原始 WAV 及 E031-audit/P05.json，均不随仓库分发。
+
+## 2．只为研究创建独立环境
+
+```powershell
+if (!(Test-Path -LiteralPath $py)) {
+    python -B -m venv "$e/venv"
+    if ($LASTEXITCODE) { throw '创建环境失败' }
+    & $py -B -m pip install --require-hashes --only-binary=:all: -r experiments/pronunciation/crottc/windows-py312.txt
+    if ($LASTEXITCODE) { throw '请检查对应版本与平台的 wheel 和摘要' }
+}
+& $py -B -m pip check
+& $py -B -c "import sys, torch; print(sys.executable, torch.__version__, torch.cuda.is_available())"
+python -B -m experiments.pronunciation.crottc.bundle --download
+if ($LASTEXITCODE) { throw '未通过模型检查' }
+python -B -m experiments.pronunciation.crottc.bundle
+```
+
+目标为 64 位 Windows、CPython 3.12、torch 和 torchaudio 2.7.1+cu118。独立环境不继承主环境软件包。锁定 72 个本机 wheel，含 SpeechBrain 1.0.3、Transformers 4.57.0、HyperPyYAML 1.2.2、setuptools 80.9.0。作者 requirements.txt 的 huggingface_hub 0.33.2 与 Transformers 要求的 ≥0.34 且 <1.0 冲突，本次用 0.35.3。运行代码导入 wandb，补装 0.22.2 并禁用上报。训练或其它路径的 ctc_segmentation、flashlight-text、accelerate、peft 没有加入本机推理环境。[PyPI 已撤回 4.57.0](https://pypi.org/project/transformers/4.57.0/)，复现依赖精确版本和摘要。
+
+首次运行校验固定修订下的 27 个文件，包括包装器、YAML、词表、运行代码与权重。只下载缺失文件，临时文件通过 SHA-256 后才移入缓存。已有文件损坏或多出文件会拒绝运行，不覆盖原文件。离线时去掉 `--download`。权重加载使用 PyTorch 限制反序列化模式。YAML 和 Python 仍会运行上游代码，升级修订时要重新审查。不要在模型路径直接启动会写入字节码的命令。
+
+## 3．从固定修订准备测试数据
+
+```powershell
+$db = 'local/data/pronunciation/public/E032/EpaDB'
+$rev = 'c697e2994d227e8fd7d48bc014e12777a0292424'
+if (!(Test-Path -LiteralPath $db)) {
+    git clone --depth=1 --filter=blob:none --no-checkout https://github.com/donggangj/EpaDB.git $db
+    if ($LASTEXITCODE) { throw 'EpaDB 下载失败' }
+    git -C $db config core.autocrlf false
+    git -C $db sparse-checkout set --no-cone '/readme.md' '/test/reference_transcriptions.txt' '/test/spkr*/annotations_1/*_[1-6].TextGrid' '/test/spkr*/labels/*_[1-6].csv' '/test/spkr*/transcriptions/*_[1-6].lab' '/test/spkr*/waveforms/*_[1-6].wav'
+    if ((git -C $db rev-parse HEAD) -ne $rev) { git -C $db fetch --depth=1 origin $rev }
+    git -C $db checkout --detach $rev
+}
+git -C $db rev-parse HEAD
+git -C $db status -sb
+```
+
+期望 20 人 98 条完整样本。复用现有目录时核对 HEAD 和未提交修改，准备脚本会拒绝错误的修订及已修改的测试文件。数据来源、引用及变换见[来源记录](sources.json)。
+
+## 4．准备输入和运行
+
+以下命令用于有六条录音的开发机。公开数据复现时从第一条 inputs 命令去掉 `--private`，只运行 gpu-full 和不带 `--cpu`、`--frames` 的 compare，得到同一批公开指标。
+
+```powershell
+$env:HF_HUB_OFFLINE = '1'
+$env:TRANSFORMERS_OFFLINE = '1'
+$env:PYTHONPATH = (Resolve-Path local/models/pronunciada/site).Path
+python -B -m experiments.pronunciation.crottc.inputs --private --baseline
+if ($LASTEXITCODE) { throw '请检查已有回执或输入清单' }
+Remove-Item Env:PYTHONPATH
+& $py -B -m experiments.pronunciation.crottc.worker cuda:0 gpu-full --set all
+if ($LASTEXITCODE) { throw '请核对 GPU 推理日志' }
+& $py -B -m experiments.pronunciation.crottc.worker cpu cpu-full --set bench
+if ($LASTEXITCODE) { throw '请核对 CPU 推理日志' }
+& $py -B -m experiments.pronunciation.crottc.worker cpu cpu-public --set public
+& $py -B -m experiments.pronunciation.crottc.probe
+& $py -B -m experiments.pronunciation.crottc.worker cpu cpu-frames --set all --frames-only
+& $py -B -m experiments.pronunciation.crottc.worker cuda:0 gpu-frames --set all --frames-only
+python -B -m experiments.pronunciation.crottc.compare --run gpu-full --cpu cpu-full --cpu-public cpu-public --frames gpu-frames cpu-frames
+```
+
+- 主环境准备 206 个公开输入并用 Pronunciada 1.3.0 FP16、strictness 0.5、CPU 两线程重算。添加 private 后总数 223，包含六条已有录音和 11 次 P05 窗口调用。离线 worker 使用四个 CPU 线程、单条处理。CPU 强制 FP32，CUDA 使用作者默认配置，未另做量化或更换模型。
+- 只做安装自检可运行 `& $py -B -m experiments.pronunciation.crottc.worker cpu smoke --set quick`。完整推理会耗时，尤其是最后的 P05。运行时按行刷新 JSONL。CPU bench 为 17 条，GPU all 为 223 条。单条异常会记录失败类型，首条失败、输入变化或错误缓存直接停止。主试验与仅帧速度探针不能互相替代。
+- 结果在 `local/reports/pronunciada/E032`。模型原始回执以新建方式写入，重跑 worker 请换输出名。已有完整回执时只运行 compare。重新准备另一组输入前，先将整轮本地回执另行归档，避免混用不同样本。compare 检查样本、设备、解码一致性、模型修订、策略和历史结果。只在本机输出 `gpu-full-summary.json` 和两种解码的逐条审计日志。
+- 原始回执与重跑时间可能因设备调度、文件缓存不同而变化。模型加载、输入时长、峰值和解码分别报告。不同设备可能输出不同序列，不能要求 CPU 与 CUDA 逐音素相同。
+
+## 5．回归检查
+
+```powershell
+python -B -m unittest discover -s tests -p 'test_*.py'
+node --test --test-isolation=none tests/test_frontend.mjs tests/test_acoustic.mjs tests/test_browser_recording.mjs
+python -B -m pip check
+& $py -B -m pip check
+git status -sb
+git diff --check
+git check-ignore -v -- local/audio/attempt.wav local/models/model.onnx
+git rev-parse HEAD
+```
+
+页面复测沿用 [E031 常规入口的 Edge 命令](../pronunciada-reading-review.md)，读取本地原声和原有缓存。前端、服务路由、数据库和产品配置保持原样。

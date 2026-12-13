@@ -13,10 +13,9 @@ from experiments.pronunciation.crottc import bundle
 from experiments.pronunciation.crottc.alignment import align, evaluate_case
 from experiments.pronunciation.crottc.annotations import epadb, normalize, read_rows, text_targets
 from experiments.pronunciation.crottc.compare import (
-    GOALS, audit_status, bootstrap, compare_devices, confusion, ctc_result, gates, group_report,
+    audit_status, bootstrap, compare_devices, confusion, ctc_result, gates, group_report,
     summary, timing, validate,
 )
-from experiments.pronunciation.crottc.tables import render
 from experiments.pronunciation.crottc.worker import block_network, extract_peaks
 from server.pronunciation import _edit_paths
 
@@ -136,10 +135,9 @@ class CrottcStudy(unittest.TestCase):
         self.assertEqual(devices["mixed18"]["changed"], 2)
         self.assertEqual(groups["epa"]["predicted"]["tp"], 1)
         self.assertEqual(groups["mixed18"]["predicted"]["tp"], 2)
-        report = render(dict(main=groups, ctc=groups, devices=devices, goals=GOALS,
-                             checks={"epa": gates(groups["epa"]["predicted"])}))
-        self.assertNotIn("private-file", report)
-        self.assertIn("跨设备复核", report)
+        result = json.dumps(dict(main=groups, devices=devices), allow_nan=False)
+        self.assertNotIn("private-file", result)
+        self.assertNotIn("details", result)
 
     def test_repeat_pattern_stays_in_the_primary_sequence(self):
         r = evaluate_case(trial(), decode("sil k g k g"))
