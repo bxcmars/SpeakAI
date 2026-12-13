@@ -339,3 +339,28 @@ dialog::backdrop { background: rgb(28 26 48 / 40%); }
   .upload .button { margin-left: auto; }
   .dialog-heading, .editor-form { padding-inline: 14px; }
 }
+
+.reading-tip, .word-review { padding: 10px 22px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+.reading-tip { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.reading-tip button { flex-shrink: 0; }
+.inline-word.needs-review { text-decoration: underline dashed #b56613 2px; text-underline-offset: 5px; }
+.inline-word[aria-pressed=true] { background: #e5dfff; color: #4224ae; }
+.inline-word.needs-review[aria-pressed=true] { color: #844408; background: #ffedcf; }
+.inline-word:disabled { opacity: 1; }
+.word-review { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 6px; background: #faf9ff; color: var(--strong); }
+.word-review strong { font-size: 15px; overflow-wrap: anywhere; }
+.word-review > :nth-child(n+3) { grid-column: 1 / -1; min-width: 0; }
+.word-review .clip-player, .word-review .inline-message { margin: 0; }
+.review-buttons, .finding { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.finding > :not(button) { flex-basis: 100%; min-width: 0; }
+.finding .slim { margin-top: 0; }
+.practice-cue summary { margin: 5px 0; color: var(--brand-dark); cursor: pointer; }
+.practice-cue .slim { margin: 6px 5px 0 0; }
+.activity { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; }
+.recent-reading { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: var(--brand-dark); }
+.recent-reading svg { width: 16px; height: 16px; }
+.recent-reading:hover { text-decoration: underline; }
+@media (max-width: 600px) {
+  .word-review, .reading-tip { padding-inline: 14px; }
+  .review-buttons .button { flex: 1 0 42%; min-height: 40px; }
+}

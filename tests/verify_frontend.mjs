@@ -384,6 +384,11 @@ async function verifyAmbiguousReading() {
       await page.evaluate('location.hash = ' + JSON.stringify('#training?attempt=' + row.attempt_id));
       await until(() => page.evaluate('document.querySelector(".report-content select")?.value === '
         + JSON.stringify(row.attempt_id)), 'paired report');
+      if (row === first) {
+        await page.click('.needs-review[aria-label*="fresh"]');
+        await until(() => page.evaluate('document.querySelector(".word-review audio")?.src.endsWith('
+          + JSON.stringify(finding.audio_url) + ') && document.querySelector(".word-review audio").currentTime > 0'), 'fresh exact context');
+      }
       if (row === retry) assert.match(await page.evaluate('document.querySelector(".retry-summary").textContent'), /重读转写匹配 [1-9]/);
       const labels = row === first ? [['疑似漏读或词时间偏移，需核听', finding.audio_url]]
         : [['首读', item.first_context_audio_url], ['重读', item.retry_context_audio_url]];
@@ -513,6 +518,14 @@ try {
     assert.equal(await page.evaluate('document.querySelector(".article-card .icon-button").getAttribute("aria-pressed")'), 'true');
     await page.click('.article-card .primary');
     await page.waitFor('.reading-text');
+    assert.equal(await page.evaluate('Array.from(document.querySelectorAll(".inline-word")).filter(node => node.tabIndex === 0).length'), 1);
+    assert.equal(await page.evaluate('(() => {const word=document.querySelector(".inline-word");word.focus();word.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight",bubbles:true}));return document.activeElement.textContent;})()'), 'usually');
+    await page.click('.reading-text button[aria-label="听单词示范 aloud"]');
+    await until(() => page.evaluate('document.querySelector(".demo-area audio").src.includes("/words/") && document.querySelector(".demo-area audio").currentTime > 0'), 'tap word before recording');
+    await page.click('.mode-switch button:last-child');
+    assert.equal(await page.has('.reading-text button'), false);
+    await page.click('.mode-switch button:first-child');
+    await page.evaluate('(() => {const scope=document.querySelector(".demo-picker select");scope.value="sentence";scope.dispatchEvent(new Event("change"));})()');
     await page.click('.demo-row .circle-button');
     await until(() => page.evaluate('document.querySelector(".demo-area audio").currentTime > 0'), 'demo playback');
     const currentDemoWord = 'globalThis.CSS.highlights.get("speakai-demo-word")?.values().next().value?.toString() ?? ""';
@@ -550,6 +563,16 @@ try {
     await until(() => page.evaluate('("It helps me notice the words I miss".split(" ")).includes(' + currentDemoWord + ')'), 'matching late word timings');
     const id = await page.record(10600, true);
     assert.match(await page.evaluate('document.querySelector(".findings").textContent'), /疑似漏读 · aloud/);
+    await page.click('.inline-word.needs-review');
+    await until(() => page.evaluate('document.querySelector(".word-review audio")?.currentTime > 0'), 'inline context');
+    assert.match(await page.evaluate('document.querySelector(".word-review strong").textContent'), /aloud.*疑似漏读/);
+    await page.viewport(390, 844);
+    assert.equal(await page.evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
+    await page.screenshot('mobile-review');
+    await page.viewport(1440, 900);
+    await page.click('.word-review .next-review');
+    assert.doesNotMatch(await page.evaluate('document.querySelector(".word-review strong").textContent'), /aloud/);
+    await page.click('.word-review .icon-button');
     await page.click('.findings .finding .icon-button');
     await until(() => page.evaluate('document.querySelector(".clip-player").currentTime > 0'), 'omission excerpt playback');
     await page.waitFor('.acoustic-panel > button:not(:disabled)');
@@ -581,6 +604,7 @@ try {
     const report = await (await fetch(base + '/api/attempts/' + retryId)).json();
     assert.equal(report.first_attempt_id, first.id);
     assert.equal(report.retry_segment_id, 0);
+    assert.equal(await page.evaluate('new URLSearchParams(location.hash.split("?")[1]).get("attempt")'), retryId);
     return { retryId };
   });
 
@@ -618,7 +642,10 @@ try {
     await page.evaluate('document.querySelector(".search-box input").value = "time to rest"; document.querySelector(".search-box input").dispatchEvent(new Event("input")); true');
     assert.equal(await page.evaluate('document.querySelector(".article-card h2").textContent'), 'A Healthy Lifestyle');
     await page.evaluate('document.querySelector(".search-box input").value = ""; document.querySelector(".search-box input").dispatchEvent(new Event("input")); true');
+    await page.waitFor('.recent-reading');
     await page.screenshot('library');
+    await page.click('.recent-reading');
+    await until(() => page.evaluate('document.querySelector(".report-content select")?.value === ' + JSON.stringify(first.id)), 'most recent reading of same version');
     await page.evaluate('location.hash = ' + JSON.stringify('#training?attempt=' + first.id + '&segment=0'));
     await page.waitFor('.target-bar:not([hidden])');
     assert.equal(await page.evaluate('document.querySelector(".report-content select").options.length'), 2);

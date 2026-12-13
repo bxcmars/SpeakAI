@@ -1,5 +1,5 @@
 import { demoUrl, getArticle, getAttempt, getDemoTrack, getRetries, listArticles, wordDemoUrl } from './api.mjs';
-import { practiceCue, retrySummary } from './practice.mjs';
+import { listeningRanges, practiceCue, retrySummary } from './practice.mjs';
 import { acousticPanel } from './acoustic.mjs';
 import { countReadingTokens, findRetrySegment, formatDate, readingParts, routeFor } from './model.mjs';
 import { clockText, makeRecorder } from './recorder.mjs';
@@ -150,7 +150,16 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   const demoMessage = el('p', 'inline-message');
   demoMessage.setAttribute('role', 'status');
   demoArea.append(demoPicker, demoTargets, demoRow, demoMessage, demoAudio);
-  reader.append(readerHeading, targetBar, body, demoArea);
+  const tip = el('div', 'reading-tip');
+  const review = el('section', 'word-review');
+  review.hidden = true;
+  review.setAttribute('aria-label', '原文核听');
+  const reviewText = el('strong');
+  reviewText.setAttribute('aria-live', 'polite');
+  const reviewButtons = el('div', 'review-buttons');
+  const closeReview = iconButton('关闭核听', 'close');
+  review.append(reviewText, closeReview, reviewButtons);
+  reader.append(readerHeading, targetBar, body, tip, review, demoArea);
 
   const overview = panel('评测结果', 'target');
   const reports = el('div', 'report-content');
@@ -187,14 +196,107 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   function routeReport() {
     const completeSentence = retryTarget?.kind === 'sentence';
     replaceRoute(routeFor('training', {
-      article: article.article_id, attempt: first?.attempt_id,
+      article: article.article_id, attempt: activeReport?.attempt_id,
       sentence: completeSentence ? retryTarget.id : null,
       segment: completeSentence ? null : retryTarget?.id,
     }));
   }
 
+  let selectedReview;
+  let markers = [];
+  let wordButtons = [];
+  let tabWord;
+
+  function tabStop(node) {
+    if (tabWord) tabWord.tabIndex = -1;
+    tabWord = node;
+    if (node) node.tabIndex = 0;
+  }
+
+  body.addEventListener('focusin', event => {
+    if (event.target.matches('.inline-word')) tabStop(event.target);
+  });
+  body.addEventListener('keydown', event => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const index = wordButtons.indexOf(event.target);
+    if (index < 0) return;
+    const targets = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: wordButtons.length - 1 };
+    if (!Object.hasOwn(targets, event.key)) return;
+    event.preventDefault();
+    wordButtons[targets[event.key]]?.focus();
+  });
+
+  function reveal(node) {
+    const area = body.getBoundingClientRect();
+    const rect = node.getBoundingClientRect();
+    if (rect.top < area.top || rect.bottom > area.bottom) {
+      body.scrollTop += rect.top - area.top - (area.height - rect.height) / 2;
+    }
+  }
+
+  function dismissReview() {
+    selectedReview?.removeAttribute('aria-pressed');
+    selectedReview = null;
+    review.hidden = true;
+    if (review.contains(clip)) {
+      clip.pause();
+      clip.hidden = true;
+      evidence.append(clipStatus, clip);
+      clipStatus.textContent = '';
+    }
+  }
+  closeReview.addEventListener('click', () => {
+    const previous = selectedReview;
+    dismissReview();
+    previous?.focus();
+  });
+
+  function listenAt(node, item) {
+    if (recorder.capturing()) return;
+    selectedReview?.removeAttribute('aria-pressed');
+    selectedReview = node;
+    tabStop(node);
+    node.setAttribute('aria-pressed', 'true');
+    reveal(node);
+    const finding = item.finding;
+    const word = demoWords.find(w => w.start === item.start_offset && w.end === item.end_offset);
+    const sentence = sentences.find(s => s.start <= item.start_offset && item.end_offset <= s.end);
+    const index = markers.indexOf(node);
+    const label = finding ? findingLabels[finding.kind] : '原声';
+    reviewText.textContent = (index < 0 ? '' : (index + 1) + ' / ' + markers.length + ' · ')
+      + node.textContent + ' · ' + label;
+    review.hidden = false;
+    reviewButtons.replaceChildren();
+    const replay = button(finding ? '听上下文' : '听原声', 'volume', 'button secondary slim');
+    const play = () => playClip((finding ?? item).audio_url, replay.textContent + ' · ' + node.textContent, node, review);
+    replay.addEventListener('click', play);
+    reviewButtons.append(replay);
+    demoAction(reviewButtons, word, '听单词示范', review);
+    if (sentence && !article.deleted) {
+      const retry = button('重读整句', 'reset', 'button primary slim practice-retry');
+      retry.disabled = recorder.busy() || recorder.dirty();
+      retry.addEventListener('click', () => setTarget(sentence));
+      reviewButtons.append(retry);
+    }
+    if (index >= 0 && markers.length > 1) {
+      const next = button('下一处', 'arrow', 'button secondary slim next-review');
+      next.addEventListener('click', () => {
+        markers[(index + 1) % markers.length].click();
+        reviewButtons.querySelector('.next-review')?.focus({ preventScroll: true });
+      });
+      reviewButtons.append(next);
+    }
+    play();
+    review.scrollIntoView({ block: 'nearest' });
+  }
+
   function paintText() {
-    const words = [...(activeReport?.word_timings ?? [])].sort((a, b) => a.start_offset - b.start_offset);
+    dismissReview();
+    markers = [];
+    wordButtons = [];
+    const words = activeReport ? listeningRanges(activeReport, characters)
+      : mode === 'follow' && !article.deleted
+        ? demoWords.map(word => ({ start_offset: word.start, end_offset: word.end, demo: word })) : [];
     const segments = article.retry_segments;
     let segmentIndex = 0;
     let wordIndex = 0;
@@ -213,9 +315,27 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
         const node = part.item ? button(null, null, 'inline-word') : el('span', 'sentence');
         node.textContent = part.text;
         if (part.item) {
-          node.setAttribute('aria-label', '回听 ' + part.text);
-          node.addEventListener('click', () => playClip(part.item.audio_url, '回听 ' + part.text + ' 的原声片段', node));
-          currentWords.push({ node, item: part.item });
+          wordButtons.push(node);
+          node.tabIndex = -1;
+          node.setAttribute('aria-keyshortcuts', 'ArrowLeft ArrowRight Home End');
+          const { demo, finding } = part.item;
+          if (demo) {
+            node.setAttribute('aria-label', '听单词示范 ' + part.text);
+            node.addEventListener('click', () => {
+              if (recorder.capturing()) return;
+              scopeSelect.value = 'word';
+              wordSelect.value = String(demo.id);
+              changeDemo();
+              startDemo();
+            });
+          } else {
+            if (finding) {
+              markers.push(node);
+              node.classList.add('needs-review');
+            } else currentWords.push({ node, item: part.item });
+            node.setAttribute('aria-label', finding ? findingLabels[finding.kind] + '，核听上下文 ' + part.text : '回听 ' + part.text);
+            node.addEventListener('click', () => listenAt(node, part.item));
+          }
         }
         textRanges.push({ node, start: part.start, end: part.end });
         line.append(node);
@@ -223,6 +343,15 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       return line;
     });
     body.replaceChildren(...rows);
+    tabStop(wordButtons[0]);
+    tip.hidden = !words.length;
+    tip.textContent = activeReport ? '点词回听原声' : '点击正文单词，听所选口音的示范';
+    if (markers.length) {
+      tip.textContent += '，虚线词可听上下文';
+      const start = button('核听 ' + markers.length + ' 处', 'headphones', 'button secondary slim');
+      start.addEventListener('click', () => markers[0].click());
+      tip.append(start);
+    }
     mapDemoWords();
     syncDemo();
     syncDemoWord();
@@ -234,10 +363,12 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     activeWord?.removeAttribute('aria-current');
     activeWord = node;
     activeWord?.setAttribute('aria-current', 'true');
+    if (node) reveal(node);
   }
 
   async function playClip(url, label, word, host = evidence, remaining = []) {
     if (!url || recorder?.capturing()) return;
+    if (host !== review) dismissReview();
     stopPlayback(clip);
     clipQueue = remaining;
     if (clip.parentElement !== host) host.append(clipStatus, clip);
@@ -483,11 +614,14 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   }
 
   function setMode(next) {
+    const changed = mode !== next;
     mode = next;
+    if (changed && !activeReport) paintText();
     follow.setAttribute('aria-pressed', String(mode === 'follow'));
     independent.setAttribute('aria-pressed', String(mode === 'independent'));
     demoArea.hidden = mode === 'independent';
     if (mode === 'independent') {
+      dismissReview();
       demoAudio.pause();
       clearDemoFocus();
     }
@@ -518,6 +652,10 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       demoPlaying = false;
       syncDemo();
     }
+  });
+  clip.addEventListener('play', () => {
+    if (recorder.capturing()) clip.pause();
+    else stopPlayback(clip);
   });
   clip.addEventListener('ended', () => {
     highlightWord(null);
@@ -552,6 +690,11 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       ? (retryTarget.kind === 'sentence' ? '完整句重读 · ' : '句段重读 · ') + retryTarget.text
       : '整篇朗读';
     const capturing = Boolean(recorder?.capturing());
+    if (capturing) dismissReview();
+    tip.hidden = capturing || !wordButtons.length;
+    if (wordButtons.length && wordButtons[0].disabled !== capturing) {
+      for (const word of wordButtons) word.disabled = capturing;
+    }
     scopeSelect.disabled = sentenceSelect.disabled = capturing || Boolean(retryTarget);
     voiceSelect.disabled = paragraphSelect.disabled = wordSelect.disabled = queueSelect.disabled = speed.disabled = capturing;
     demoButton.disabled = capturing || !demoQueue.length;
@@ -559,6 +702,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   }
 
   function setTarget(segment, focus = true) {
+    dismissReview();
     retryTarget = segment;
     if (retryChoice) retryChoice.value = segment ? retryChoiceValue(segment) : '';
     readingTokens = countReadingTokens(article.segments, retryTarget);
@@ -650,6 +794,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     reportSelect.value = activeReport.attempt_id;
     reportSelect.addEventListener('change', () => {
       activeReport = [first, ...retries].find(report => report.attempt_id === reportSelect.value);
+      routeReport();
       renderReport();
       reports.querySelector('select')?.focus();
     });
@@ -770,6 +915,14 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       { singleSentence: sentences.length === 1, coach });
     aside.append(acoustic.section);
     paintText();
+    if (markers.length) {
+      const locate = button('在原文核听', 'target', 'button secondary slim locate-review');
+      locate.addEventListener('click', () => {
+        markers[0].focus();
+        markers[0].click();
+      });
+      reports.append(locate);
+    }
   }
 
   recorder = makeRecorder({
