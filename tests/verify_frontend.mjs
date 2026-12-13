@@ -568,7 +568,7 @@ try {
     await page.waitFor('.article-card');
     await page.click('.article-card .icon-button');
     await page.waitFor('.article-card .icon-button[aria-pressed="true"]');
-    await page.click('#primary-nav a[href="#home"]');
+    await page.click('.wordmark[href="#home"]');
     await page.waitFor('.quick-record');
     await page.click('.quick-record');
     await page.waitFor('.reading-text');
@@ -665,7 +665,7 @@ try {
 
   const retried = await browser('retry', retryFile, async page => {
     await page.waitFor('.article-card');
-    await page.click('#primary-nav a[href="#home"]');
+    await page.click('.wordmark[href="#home"]');
     await page.waitFor('.today-retry');
     await page.click('.today-retry');
     await page.waitFor('.retry-actions select:focus');
@@ -677,7 +677,7 @@ try {
     assert.equal(report.first_attempt_id, first.id);
     assert.equal(report.retry_segment_id, 0);
     assert.equal(await page.evaluate('new URLSearchParams(location.hash.split("?")[1]).get("attempt")'), retryId);
-    await page.click('#primary-nav a[href="#home"]');
+    await page.click('.wordmark[href="#home"]');
     await page.waitFor('.resume-practice');
     assert.equal(await page.evaluate('document.querySelector(".task-count").textContent'), '2 / 2 已完成');
     await page.click('.resume-practice');
@@ -862,8 +862,13 @@ try {
     for (const [width, height] of [[1440, 900], [1280, 800], [768, 900], [390, 844]]) {
       await page.viewport(width, height);
       for (const [section, ready] of [['home', '.resume-practice'], ['library', '.article-card'], ['training', '.reading-text'], ['records', '.record-row']]) {
-        if (width === 390) await page.click('#menu-toggle');
-        await page.click('#primary-nav a[href="#' + section + '"]');
+        if (section === 'home') {
+          assert.equal(await page.has('#primary-nav a[href="#home"]'), false);
+          await page.click('.wordmark[href="#home"]');
+        } else {
+          if (width === 390) await page.click('#menu-toggle');
+          await page.click('#primary-nav a[href="#' + section + '"]');
+        }
         await page.waitFor(ready);
         const overflow = await page.evaluate('document.documentElement.scrollWidth > window.innerWidth');
         assert.equal(overflow, false, width + 'px ' + section + ' overflow');
