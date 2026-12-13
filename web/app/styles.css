@@ -391,3 +391,20 @@ dialog::backdrop { background: rgb(28 26 48 / 40%); }
   .bank-row { grid-template-columns: minmax(0, 1fr); }
   .bank-row select { justify-self: start; }
 }
+
+.page-records .rail {
+  position: sticky;
+  top: 76px;
+  align-self: start;
+  height: calc(100dvh - 76px);
+  overflow-y: auto;
+  z-index: 2;
+}
+.page-records .rail-link { flex-shrink: 0; }
+@media (max-width: 965px) {
+  .page-records .rail { height: auto; justify-content: space-evenly; }
+}
+@media (max-width: 540px) {
+  .page-records .rail { top: 62px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .page-records .rail-link { justify-content: center; }
+}

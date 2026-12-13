@@ -3,6 +3,16 @@ import test from 'node:test';
 import { listeningRanges, practiceCue, retrySummary } from '../web/app/practice.mjs';
 import { countReadingTokens, dailyDurations, findRetrySegment, parseRoute, partitionText, readingParts, routeFor } from '../web/app/model.mjs';
 
+test('record subpages keep the selected first reading in a shareable URL', () => {
+  assert.equal(parseRoute('#records').view, null);
+  for (const view of ['practice', 'words', 'compare']) {
+    const target = parseRoute(routeFor('records', { view, attempt: 'first' }));
+    assert.equal(target.page, 'records');
+    assert.equal(target.view, view);
+    assert.equal(target.attempt, 'first');
+  }
+});
+
 test('history routes preserve a retry segment at character offset zero', () => {
   assert.deepEqual(parseRoute('#training?article=2&attempt=old&segment=0'), {
     page: 'training', article: '2', attempt: 'old', segment: 0, sentence: null,

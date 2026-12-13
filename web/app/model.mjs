@@ -7,6 +7,7 @@ export function parseRoute(hash) {
   };
   return {
     page: ['library', 'records'].includes(section) ? section : 'training',
+    ...(section === 'records' ? { view: params.get('view') } : {}),
     article: params.get('article'),
     attempt: params.get('attempt'),
     segment: id('segment'),

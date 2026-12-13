@@ -51,7 +51,7 @@ function trend(points, name, key) {
   return svg;
 }
 
-export function insightsPanel(articles, history, dateRange, initial, onSelection, onMarks) {
+export function insightsPanel(articles, history, dateRange, initial, onSelection) {
   const result = panel('专项训练与能力变化', 'target');
   result.id = 'practice-insights';
   result.classList.add('insights-panel');
@@ -184,7 +184,6 @@ export function insightsPanel(articles, history, dateRange, initial, onSelection
         for (const control of row.querySelectorAll('button')) control.disabled = true;
         try {
           Object.assign(suggestion, await saveTask(suggestion, field, value));
-          onMarks?.();
           if (latest !== current) return;
           replay.pause();
           practiceQueue(selected);
@@ -225,7 +224,6 @@ export function insightsPanel(articles, history, dateRange, initial, onSelection
     try {
       const info = await getInsights(article.value, version.value, controller.signal, reading.value);
       if (controller.signal.aborted || !result.isConnected) return;
-      let migrated = false;
       for (const task of info.recommendations) {
         const key = [task.version_id, task.attempt_id, task.segment_id].join('.');
         for (const [field, prefix] of [['focus', 'speakai.focus.'], ['skipped', 'speakai.skip.']]) {
@@ -233,12 +231,10 @@ export function insightsPanel(articles, history, dateRange, initial, onSelection
           try { saved = localStorage.getItem(prefix + key); } catch { continue; }
           if (saved !== '1') continue;
           Object.assign(task, await saveTask(task, field, true, true));
-          migrated = true;
           try { localStorage.removeItem(prefix + key); } catch {}
         }
       }
       if (controller.signal.aborted || !result.isConnected) return;
-      if (migrated) onMarks?.();
       latest = info;
       practiceQueue(selected);
       updateHistory();

@@ -114,13 +114,9 @@ export function wordBankPanel(resume) {
     }
   }
   search.oninput = filter.onchange = () => { limit = 8; render(); };
-  let sequence = 0;
-  root.refreshMarks = async () => {
-    const current = ++sequence;
+  async function load() {
     try {
       const data = await getReviewWords();
-      if (sequence !== current) return;
-      tasks.replaceChildren();
       for (const skipped of [false, true]) {
         const marked = data.tasks.filter(task => task.skipped === skipped);
         if (!marked.length) continue;
@@ -136,7 +132,6 @@ export function wordBankPanel(resume) {
         }
         tasks.append(group);
       }
-      if (content.childElementCount) return;
       words = data.words;
       const kinds = Object.entries(data.counts).sort((a, b) => b[1] - a[1]).map(([k, n]) => [names[k], n]);
       if (kinds.length) content.append(breakdown('高频提示', kinds));
@@ -152,7 +147,7 @@ export function wordBankPanel(resume) {
       content.append(controls, list);
       render();
     } catch { feedback.textContent = '词库加载失败，请重新打开学习记录。'; }
-  };
-  root.refreshMarks();
+  }
+  load();
   return root;
 }
