@@ -623,7 +623,11 @@ try {
     await page.click('.mode-switch button:last-child');
     assert.equal(await page.has('.reading-text button'), false);
     await page.click('.mode-switch button:first-child');
-    await page.evaluate('(() => {const scope=document.querySelector(".demo-picker select");scope.value="sentence";scope.dispatchEvent(new Event("change"));})()');
+    await page.click('.demo-scope[value="sentence"]');
+    assert.ok(await page.has('.demo-prev:disabled'));
+    await page.click('.demo-next');
+    assert.equal(await page.evaluate('document.querySelector(".demo-targets select:not([hidden])").selectedIndex'), 1);
+    await page.click('.demo-prev');
     await page.click('.demo-row .circle-button');
     await until(() => page.evaluate('document.querySelector(".demo-area audio").currentTime > 0'), 'demo playback');
     const currentDemoWord = 'globalThis.CSS.highlights.get("speakai-demo-word")?.values().next().value?.toString() ?? ""';
@@ -879,7 +883,7 @@ try {
     await until(() => page.evaluate('document.querySelectorAll(".article-card").length === 6'), 'restored article returns to active library');
 
     await page.evaluate('location.hash = ' + JSON.stringify('#training?article=' + continuous.article_id));
-    await page.waitFor('.demo-area select[aria-label="示范范围"]');
+    await page.waitFor('.demo-area .demo-scope');
     async function selectDemo(label, value) {
       await page.evaluate('(() => { const field = document.querySelector(' + JSON.stringify('select[aria-label="' + label + '"]')
         + '); field.value = ' + JSON.stringify(String(value)) + '; field.dispatchEvent(new Event("change")); })()');
@@ -890,19 +894,20 @@ try {
       + '.src.includes("/sentences/' + id + '/demo?") && ' + demo + '.src.includes("voice=british")';
     const queue = 'document.querySelector(\'select[aria-label="示范播放句段"]\')';
     await selectDemo('示范口音', 'british');
-    await selectDemo('示范范围', 'paragraph');
+    await page.click('.demo-scope[value="paragraph"]');
     assert.equal(await page.evaluate(queue + '.options.length'), 2);
     assert.match(await page.evaluate(queue + '.options[0].textContent'), /After class, I read aloud/);
     await page.click('.demo-row .circle-button');
     await until(() => page.evaluate(playingSentence(sentences[0].id)), 'British demo of full sentence');
     await until(() => page.evaluate(playingSentence(sentences[1].id)), 'automatic paragraph continuation');
     await until(() => page.evaluate(demo + '.ended'), 'end of selected paragraph');
-    await selectDemo('示范范围', 'article');
+    await page.click('.demo-scope[value="article"]');
     assert.equal(await page.evaluate(queue + '.options.length'), 3);
-    await selectDemo('示范播放句段', sentences[1].id);
+    await page.click('.demo-next');
+    assert.equal(await page.evaluate(queue + '.selectedIndex'), 1);
     await page.click('.demo-row .circle-button');
     await until(() => page.evaluate(playingSentence(sentences[2].id)), 'automatic continuation to the next paragraph');
-    await selectDemo('示范范围', 'word');
+    await page.click('.demo-scope[value="word"]');
     const word = continuous.segments.find(segment => segment.kind === 'word' && segment.text === 'class');
     await selectDemo('示范单词', word.id);
     await page.click('.demo-row .circle-button');
