@@ -23,9 +23,11 @@ export const getPronunciadaReference = (id, signal) => request(attemptPath(id) +
 export const requestPronunciadaReference = (id, signal) => request(attemptPath(id) + '/pronunciada', { method: 'POST', signal });
 export const analyzePronunciation = (id, signal) => request(attemptPath(id) + '/pronunciation', { method: 'POST', signal });
 
-export function getInsights(id, version, signal) {
-  const query = version ? '?version_id=' + encodeURIComponent(version) : '';
-  return request(articlePath(id) + '/insights' + query, { signal });
+export function getInsights(id, version, signal, firstId) {
+  const query = new URLSearchParams();
+  if (version) query.set('version_id', version);
+  if (firstId) query.set('first_attempt_id', firstId);
+  return request(articlePath(id) + '/insights?' + query, { signal });
 }
 
 export function saveArticle(articleId, title, body) {
@@ -78,15 +80,18 @@ export function submitRecording(file, target) {
   });
 }
 
-export function getHistoryPage(id, before) {
-  return request(articlePath(id) + '/history' + (before == null ? '' : '?before=' + encodeURIComponent(before)));
+export function getHistoryPage(id, before, includeRetries = false) {
+  const query = new URLSearchParams();
+  if (before != null) query.set('before', before);
+  if (includeRetries) query.set('include_retries', 'true');
+  return request(articlePath(id) + '/history' + (query.size ? '?' + query : ''));
 }
 
-export async function allHistory(articleId) {
+export async function allHistory(articleId, includeRetries = false) {
   const history = [];
   let before;
   do {
-    const page = await getHistoryPage(articleId, before);
+    const page = await getHistoryPage(articleId, before, includeRetries);
     history.push(...page.attempts.map(attempt => ({ ...attempt, article_id: articleId })));
     before = page.next_before;
   } while (before != null);

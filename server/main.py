@@ -234,15 +234,16 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         return version
 
     @api.get("/api/articles/{article_id}/history")
-    def practice_history(article_id: int, store: Store,
+    def practice_history(article_id: int, store: Store, include_retries: bool = False,
                          before: Annotated[int | None, Query(gt=0, le=2**63 - 1)] = None) -> dict:
-        page = store.list_first_readings(article_id, before)
+        page = store.list_first_readings(article_id, before, include_retries=include_retries)
         if page is None:
             raise HTTPException(404, "找不到这篇文章。")
         return page
 
     @api.get("/api/articles/{article_id}/insights")
-    def article_insights(article_id: int, store: Store, version_id: int | None = None) -> dict:
+    def article_insights(article_id: int, store: Store, version_id: int | None = None,
+                         first_attempt_id: str | None = None) -> dict:
         article = get_article(article_id, store, version_id)
         readings = []
         acoustic = {}
@@ -254,10 +255,13 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
                 if analysis.get("scores") is not None:
                     acoustic[report["attempt_id"]] = _current_pronunciation(report, analysis)
         queue = []
-        if readings and not article.get("deleted"):
-            first = get_attempt(readings[0]["attempt_id"], store)
+        selected = next((r for r in readings if first_attempt_id is None or r["attempt_id"] == first_attempt_id), None)
+        if first_attempt_id is not None and selected is None:
+            raise HTTPException(404, "当前文章版本没有这次首读。")
+        if selected and not article.get("deleted"):
+            first = get_attempt(selected["attempt_id"], store)
             retries = [_read_report(item, store, first) for item in store.list_retries(first["attempt_id"])]
-            queue = recommended_practice(article, first, retries)
+            queue = recommended_practice(article, first, retries, limit=None)
         return {"version": article["version"], "version_id": article["version_id"],
                 "recommendations": queue, **progress_series(readings, acoustic)}
 

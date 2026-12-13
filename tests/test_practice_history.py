@@ -48,6 +48,14 @@ class PracticeHistoryTests(unittest.TestCase):
             self.assertEqual(request(port, "GET", f"{article_url}?version_id={pages['attempts'][1]['version_id']}"),
                              (200, original))
             self.assertEqual(request(port, "GET", retries_url), (200, [retry]))
+            expanded = request(port, "GET", history_url + "?include_retries=true")[1]["attempts"]
+            self.assertEqual(expanded[0]["retries"], [])
+            self.assertEqual(expanded[1]["retries"], [{key: retry[key] for key in (
+                "first_attempt_id", "attempt_id", "created_at", "duration_seconds", "sentence_text")}])
+            endpoint = f"{article_url}/insights?version_id={original['version_id']}&first_attempt_id="
+            self.assertEqual(request(port, "GET", endpoint + first["attempt_id"])[0], 200)
+            for invalid in (newer, retry):
+                self.assertEqual(request(port, "GET", endpoint + invalid["attempt_id"])[0], 404)
             self.assertEqual(raw_request(port, "GET", first["audio_url"])[0], 200)
             self.assertEqual(raw_request(port, "GET", retry["audio_url"])[0], 200)
 
