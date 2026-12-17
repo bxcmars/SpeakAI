@@ -401,6 +401,12 @@ dialog::backdrop { background: rgb(28 26 48 / 40%); }
   .review-buttons .button { flex: 1 0 42%; min-height: 40px; }
 }
 
+.record-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.record-heading .panel-title { margin: 0; }
+.button.clear-history { color: #b42d44; border-color: #f4cdd5; background: white; }
+.button.clear-history:hover:enabled { background: #fff1f4; }
+.button.clear-history:disabled { color: var(--muted); border-color: var(--line); }
+.clear-notice:not(:empty) { margin-bottom: 14px; color: var(--strong); overflow-wrap: anywhere; }
 .record-kinds { margin: 4px 0 10px; }
 .record-title .retry-excerpt { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--strong); }
 .record-practice { display: inline-flex; align-items: center; gap: 5px; justify-self: start; width: fit-content; padding: 4px 0; border: 0; background: transparent; font-weight: 600; font-size: 13px; color: var(--brand-dark); }

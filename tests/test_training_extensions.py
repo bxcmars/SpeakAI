@@ -10,6 +10,38 @@ from test_article_api import request, running_server
 from test_reading_comparison import MODEL
 
 
+class HistoryClearTests(unittest.TestCase):
+    def test_clear_snapshots_history_and_keeps_articles(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "test.sqlite3"
+            store = ArticleStore(path)
+            article = store.create("Sample", "Read aloud.")
+            store.favorites(update=(article["article_id"], True))
+            store.save_attempt("first", article["version_id"], "{}")
+            store.save_attempt("retry", article["version_id"], "{}", first_attempt_id="first")
+            ids = ["first", "retry"]
+            self.assertIsNone(store.clear_history(["first"]))
+            self.assertEqual(len(store.learning_activity()), 2)
+            name = store.clear_history(ids)
+            self.assertEqual(store.learning_activity(), [])
+            self.assertEqual(store.favorites(), [article["article_id"]])
+            self.assertEqual(store.get(article["article_id"]), article)
+            backup = ArticleStore(path.parent / "backups" / name)
+            self.assertEqual(len(backup.learning_activity()), 2)
+            self.assertEqual(backup.list_retries("first"), [backup.get_attempt("retry")])
+
+    def test_backup_failure_retains_history(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "test.sqlite3"
+            store = ArticleStore(path)
+            article = store.create("Sample", "Read aloud.")
+            store.save_attempt("first", article["version_id"], "{}")
+            (path.parent / "backups").touch()
+            with self.assertRaises(OSError):
+                store.clear_history(["first"])
+            self.assertEqual(store.get_attempt("first"), "{}")
+
+
 class PracticeInsightTests(unittest.TestCase):
     def test_unresolved_insertion_points_link_to_the_smallest_relevant_segment(self):
         article = {"article_id": 2, "version_id": 5, "title": "Practice", "retry_segments": [

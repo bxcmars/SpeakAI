@@ -306,6 +306,27 @@ class ArticleStore:
                 ON CONFLICT (attempt_id) DO UPDATE SET result = excluded.result
                 """, (attempt_id, result))
 
+    def clear_history(self, expected_ids: list[str]) -> str | None:
+        from datetime import datetime
+
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            ids = {r[0] for r in db.execute("SELECT id FROM attempts")}
+            if not ids or len(ids) != len(expected_ids) or ids != set(expected_ids):
+                return None
+            folder = self.path.parent / "backups"
+            folder.mkdir(exist_ok=True)
+            snapshot = folder / datetime.now().strftime("history-%Y%m%d-%H%M%S-%f.sqlite3")
+            # A second reader snapshots committed data while the write lock blocks new attempts.
+            with closing(self._connect()) as source, closing(sqlite3.connect(snapshot)) as backup:
+                source.backup(backup)
+                if backup.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                    raise OSError("Invalid history backup")
+            for table in ("misrecognitions", "practice_tasks", "review_words", "pronunciation_reports",
+                          "attempt_retries", "attempts"):
+                db.execute(f"DELETE FROM {table}")
+            return snapshot.name
+
     def learning_activity(self) -> list[dict]:
         """Calendar metadata only. Keep deleted readings in history but exclude them from resume."""
         with closing(self._connect()) as db:

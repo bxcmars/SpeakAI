@@ -1,5 +1,5 @@
 import { wordBankPanel } from './word-bank.mjs';
-import { allHistory, compareReadings, listArticles, listDeletedArticles } from './api.mjs';
+import { clearHistory, allHistory, compareReadings, listArticles, listDeletedArticles } from './api.mjs';
 import { insightsPanel } from './insights.mjs';
 import { dailyDurations, duration, formatDate, localDay, recentFirst, routeFor } from './model.mjs';
 import { button, el, heading, icon, link, panel, select, showError, stat, statusBox } from './ui.mjs';
@@ -247,6 +247,32 @@ export async function showRecords(root, { route, navigate, reload, replaceRoute 
   let dateRange = '7';
   let shown = 12;
   let showRetries = false;
+  let clearing = false;
+  const notice = el('p', 'clear-notice');
+  notice.setAttribute('role', 'status');
+  head.after(notice);
+  async function clearAll() {
+    const ids = history.flatMap(row => [row.attempt_id, ...row.retries.map(item => item.attempt_id)]);
+    if (clearing || !ids.length || !window.confirm(
+      '确定清空所有日期的 ' + ids.length + ' 条首读和重读记录吗？\n\n'
+      + '同时清空评测结果、专项任务和薄弱词库。保留文章、收藏和本机录音。\n'
+      + '清空前将自动备份数据库，恢复需手动操作。')) return;
+    clearing = true;
+    notice.textContent = '正在备份学习记录…';
+    render();
+    try {
+      const result = await clearHistory(ids);
+      history = [];
+      showRetries = false;
+      notice.textContent = '学习记录已清空。数据库备份位于 local/db/backups/' + result.backup;
+    } catch (error) {
+      notice.textContent = error instanceof TypeError ? '连接中断，请刷新确认清空结果。' : error.message;
+    } finally {
+      clearing = false;
+      render();
+      notice.scrollIntoView({ block: 'center' });
+    }
+  }
   let selectedReading;
   let articles;
   let history;
@@ -290,6 +316,12 @@ export async function showRecords(root, { route, navigate, reload, replaceRoute 
       stat('累计朗读时长', duration(elapsed), 'clock', 'green'),
       stat('首读 / 重读', firsts.length + ' / ' + retries.length + ' 次', 'mic', 'blue'));
     const list = panel('练习记录', 'clock');
+    const clear = button('清空学习记录', null, 'button slim clear-history');
+    clear.disabled = clearing || !history.length;
+    clear.onclick = clearAll;
+    const bar = el('div', 'record-heading');
+    list.prepend(bar);
+    bar.append(list.querySelector('.panel-title'), clear);
     const kinds = el('div', 'date-tabs record-kinds');
     for (const [retry, label] of [[false, '首读 ' + firsts.length], [true, '重读 ' + retries.length]]) {
       const tab = button(label, null, 'date-tab');

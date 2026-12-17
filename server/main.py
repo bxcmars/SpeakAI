@@ -245,6 +245,18 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
     def learning_activity(store: Store):
         return store.learning_activity()
 
+    @api.delete("/api/learning-activity")
+    def clear_history(attempt_ids: list[str], store: Store):
+        import sqlite3
+
+        try:
+            backup = store.clear_history(attempt_ids)
+        except (OSError, sqlite3.Error) as error:
+            raise HTTPException(409, "备份或清空失败，记录已保留。请检查磁盘空间和写入权限。") from error
+        if not backup:
+            raise HTTPException(409, "学习记录已变化，请刷新后重新确认。")
+        return {"backup": backup}
+
     @api.post("/api/favorites")
     def favorites(legacy: list[int], store: Store):
         return store.favorites(legacy)
