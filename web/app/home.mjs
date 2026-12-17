@@ -69,7 +69,7 @@ export async function showHome(root, { openEditor, reload }) {
   const page = el('div', 'home-page');
   const now = new Date();
   const top = el('div', 'workspace-heading');
-  top.append(heading('学习首页', now.getFullYear() + '年' + dayLabel(now)),
+  top.append(heading('个人口语练习', now.getFullYear() + '年' + dayLabel(now)),
     link('查看学习记录', '#records', 'chart'));
   const pending = el('p', 'panel notice', '正在读取本机练习记录…');
   pending.setAttribute('role', 'status');
