@@ -12,6 +12,7 @@ from test_first_reading_api import post_recording, recording_fixture
 class R003Tests(unittest.TestCase):
     def test_replay_requires_timed_acoustic_cue(self):
         word = dict(word="read", suggest_replay=True, replay_seconds=[.1, .7])
+        self.assertEqual(r003.replay_cues([dict(word, index=0)])[0]["reference_index"], 0)
         self.assertEqual(r003.replay_cues([word, dict(word, suggest_replay=False),
                                            dict(word, replay_seconds=[2, 1])]),
                          [{"word": "read", "seconds": [.1, .7]}])

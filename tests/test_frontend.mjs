@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { learningSummary, nextReview } from '../web/app/activity.mjs';
-import { listeningRanges, practiceCue, retrySummary, targets, phoneLesson } from '../web/app/practice.mjs';
+import { listeningRanges, replayTarget, practiceCue, retrySummary, targets, phoneLesson } from '../web/app/practice.mjs';
 import { countReadingTokens, dailyDurations, findRetrySegment, parseRoute, partitionText, readingParts, routeFor } from '../web/app/model.mjs';
 
 test('record subpages keep the selected first reading in a shareable URL', () => {
@@ -149,4 +149,16 @@ test('daily review respects focus, skipped segments, matched retries and manual 
   assert.equal(nextReview({ words, tasks }).word, 'b');
   words[1].status = 'mastered';
   assert.equal(nextReview({ words, tasks }), null);
+});
+
+test('replay selects the recorded occurrence within the active reading range', () => {
+  const words = [0, 4, 8].map(start => ({start, end:start + 2, text:'us'}));
+  const report = {start_offset:4, end_offset:10};
+  const cue = {word:'US', seconds:[1, 1.5]};
+  assert.equal(replayTarget(words, report, {...cue, reference_index:1}), words[2]);
+  assert.equal(replayTarget(words, report, cue), undefined);
+  assert.equal(replayTarget(words, report, {start_offset:0, end_offset:2}), undefined);
+  assert.equal(replayTarget(words, report, {start_offset:4, end_offset:6}), words[1]);
+  report.word_timings = [{start_offset:8, end_offset:10, start_seconds:1.1, end_seconds:1.4}];
+  assert.equal(replayTarget(words, report, cue), words[2]);
 });

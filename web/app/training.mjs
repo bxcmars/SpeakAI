@@ -1,7 +1,7 @@
 import { lastDemo } from './activity.mjs';
 import { demoUrl, getArticle, getAttempt, getDemoTrack, getRetries, listArticles, wordDemoUrl } from './api.mjs';
 import { addLesson, reviewControl } from './coach.mjs';
-import { listeningRanges, retrySummary } from './practice.mjs';
+import { listeningRanges, replayTarget, retrySummary } from './practice.mjs';
 import { acousticPanel } from './acoustic.mjs';
 import { countReadingTokens, findRetrySegment, formatDate, readingParts, routeFor } from './model.mjs';
 import { clockText, makeRecorder } from './recorder.mjs';
@@ -330,9 +330,14 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   let acoustic;
   let retryChoice;
   let clipQueue = [];
+  let clipTarget;
+  let replayFocus;
 
   function stopPlayback(except) {
-    if (except !== clip) clipQueue = [];
+    if (except !== clip) {
+      clipQueue = [];
+      focusReplay(null);
+    }
     for (const audio of workspace.querySelectorAll('audio')) {
       if (audio !== except) audio.pause();
     }
@@ -437,6 +442,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   }
 
   function paintText() {
+    focusReplay(null);
     dismissReview();
     markers = [];
     wordButtons = [];
@@ -509,14 +515,35 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     activeWord?.removeAttribute('aria-current');
     activeWord = node;
     activeWord?.setAttribute('aria-current', 'true');
-    syncSentence(node && textRanges.find(range => range.node === node));
+    if (!replayFocus) syncSentence(node && textRanges.find(range => range.node === node));
     if (node) reveal(node);
   }
 
-  async function playClip(url, label, word, host = evidence, remaining = [], rate = 1) {
+  function focusReplay(target) {
+    if (replayFocus === target && !target) return;
+    if (replayFocus) paintDemoWord(null);
+    replayFocus = target;
+    if (!target) {
+      syncSentence(null);
+      return;
+    }
+    const row = textRanges.findIndex(part => part.start <= target.start && target.start < part.end);
+    if (row < 0) return;
+    const active = wordRange(row, target.start, target.end);
+    if (!active) return;
+    syncSentence(target);
+    const painted = paintDemoWord(active);
+    reveal(painted);
+    const rect = painted.getBoundingClientRect();
+    if (rect.bottom < 0 || rect.top > window.innerHeight) body.scrollIntoView({ block: 'center' });
+  }
+
+  async function playClip(url, label, word, host = evidence, remaining = [], rate = 1, target = null) {
     if (!url || recorder?.capturing()) return;
     if (host !== review) dismissReview();
     stopPlayback(clip);
+    clipTarget = target;
+    focusReplay(target);
     clipQueue = remaining;
     if (clip.parentElement !== host) host.append(clipStatus, clip);
     clip.setAttribute('aria-label', label);
@@ -550,7 +577,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     scrubber.value = hasDuration ? demoAudio.currentTime : 0;
     scrubber.disabled = !hasDuration || recorder?.capturing();
     const item = demoQueue[demoIndex];
-    if (!activeWord) syncSentence(playing ? item : null);
+    if (!activeWord && !replayFocus) syncSentence(playing ? item : null);
   }
 
   function syncSentence(part) {
@@ -564,6 +591,18 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     }
   }
 
+  function wordRange(row, start, end) {
+    let tail = row;
+    while (textRanges[tail]?.end < end) tail += 1;
+    const first = textRanges[row];
+    const last = textRanges[tail];
+    if (!first || !last || first.start > start || start >= end || end > last.end) return;
+    const range = document.createRange();
+    range.setStart(first.node.firstChild, characters.slice(first.start, start).join('').length);
+    range.setEnd(last.node.firstChild, characters.slice(last.start, end).join('').length);
+    return { range, start, end, row, tail };
+  }
+
   function mapDemoWords() {
     demoWordRanges = [];
     if (!demoTrack?.words.length) return;
@@ -572,14 +611,8 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       const start = demoTrack.segment.start + word.start_offset;
       const end = demoTrack.segment.start + word.end_offset;
       while (textRanges[row]?.end <= start) row += 1;
-      let tail = row;
-      while (textRanges[tail]?.end < end) tail += 1;
-      const first = textRanges[row];
-      const last = textRanges[tail];
-      if (!first || !last || first.start > start || start >= end || end > last.end) continue;
-      const range = document.createRange();
-      range.setStart(first.node.firstChild, characters.slice(first.start, start).join('').length);
-      range.setEnd(last.node.firstChild, characters.slice(last.start, end).join('').length);
+      const active = wordRange(row, start, end);
+      if (!active) continue;
       const previous = demoWordRanges.at(-1);
       // Bridge tiny gaps in the visual cue only, never across missing words.
       if (previous && word.start_seconds - previous.until <= 0.12 &&
@@ -587,7 +620,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
           !/[a-z]/i.test(demoTrack.segment.text.slice(previous.word.end_offset, word.start_offset))) {
         previous.until = word.start_seconds;
       }
-      demoWordRanges.push({ word, range, until: word.end_seconds, start, end, row, tail });
+      demoWordRanges.push({ word, until: word.end_seconds, ...active });
     }
   }
 
@@ -879,7 +912,10 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   });
   clip.addEventListener('play', () => {
     if (recorder.capturing()) clip.pause();
-    else stopPlayback(clip);
+    else {
+      stopPlayback(clip);
+      if (clipTarget !== replayFocus) focusReplay(clipTarget);
+    }
   });
   clip.addEventListener('ended', () => {
     highlightWord(null);
@@ -1002,6 +1038,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     clipQueue = [];
     clip.pause();
     clip.hidden = true;
+    clipTarget = null;
     clip.removeAttribute('src');
     clipStatus.textContent = '';
     reports.replaceChildren();
@@ -1177,7 +1214,8 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       }
       findings.append(row);
     }
-    acoustic = acousticPanel(activeReport, (url, label) => playClip(url, label, undefined, acoustic.section),
+    acoustic = acousticPanel(activeReport, (url, label, cue) =>
+      playClip(url, label, undefined, acoustic.section, [], 1, replayTarget(demoWords, report, cue)),
       { coach });
     aside.append(acoustic.section);
     if (!article.deleted) aside.append(practice);

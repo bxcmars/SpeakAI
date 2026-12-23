@@ -75,7 +75,7 @@ export function scorePanel(id, signal, playClip, chart, correction) {
     for (const item of cues) {
       const [a,b] = item.seconds;
       const listen = button('复听 ' + item.word + ' · ' + a.toFixed(2) + '–' + b.toFixed(2) + ' 秒', 'play', 'button secondary slim');
-      listen.onclick = () => playClip('/api/attempts/' + encodeURIComponent(id) + '/audio#t=' + a + ',' + b, '复听 ' + item.word);
+      listen.onclick = () => playClip('/api/attempts/' + encodeURIComponent(id) + '/audio#t=' + a + ',' + b, '复听 ' + item.word, item);
       correction.append(listen);
     }
   }

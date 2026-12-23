@@ -79,7 +79,7 @@ test('R003 cues use this attempt audio and skip invalid time windows', async t =
   assert.equal(panel.children.length, 2);
   assert.match(notes(panel), /R003.*复听/);
   panel.children[1].onclick();
-  assert.deepEqual(playClip.mock.calls[0].arguments, ['/api/attempts/current/audio#t=1.2,1.9', '复听 read']);
+  assert.deepEqual(playClip.mock.calls[0].arguments, ['/api/attempts/current/audio#t=1.2,1.9', '复听 read', {word:'read',seconds:[1.2,1.9]}]);
 });
 
 test('no suggested replay differs from unavailable evidence', async t => {

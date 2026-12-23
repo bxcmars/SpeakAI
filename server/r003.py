@@ -32,7 +32,10 @@ def replay_cues(words, duration=None):
                 continue
             # Match the passage reader's contextual word window.
             a, b = round(max(0, a - .12), 4), round(min(duration, b + .12), 4)
-        cues.append({"word": word["word"], "seconds": [a, b]})
+        cue = {"word": word["word"], "seconds": [a, b]}
+        if type(word.get("index")) is int and word["index"] >= 0:
+            cue["reference_index"] = word["index"]
+        cues.append(cue)
     return cues
 
 

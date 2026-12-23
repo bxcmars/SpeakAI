@@ -95,7 +95,7 @@ export function acousticPanel(report, playClip, {coach} = {}) {
       item.append(el('p', '', observed + Number(phone.start_seconds).toFixed(2) + '–' + Number(phone.end_seconds).toFixed(2) + ' 秒'));
       if (phone.audio_url) {
         const replay = button('回听音素', 'play', 'button secondary slim');
-        replay.addEventListener('click', () => playClip(phone.audio_url, '回听 ' + (phone.word ?? '') + ' 的音素'));
+        replay.addEventListener('click', () => playClip(phone.audio_url, '回听 ' + (phone.word ?? '') + ' 的音素', phone));
         item.append(replay);
       }
       coach?.(item, phone);
