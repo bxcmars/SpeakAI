@@ -9,7 +9,9 @@ const messages = {
   failed: '本机评测未完成，请检查模型资源后重试。'
 };
 
-export function scorePanel(id, signal, playClip) {
+export const axisNames = {accuracy:'准确度', completion:'完整度', fluency:'流利度', prosody:'韵律'};
+
+export function scorePanel(id, signal, playClip, chart) {
   const box = el('div', 'r003');
   const bar = el('div', 'r003-bar');
   const toggle = el('input');
@@ -20,7 +22,7 @@ export function scorePanel(id, signal, playClip) {
   const info = el('button', 'r003-info', 'i');
   info.type = 'button';
   info.setAttribute('aria-label', '正式评分说明');
-  const tip = el('span', 'r003-tip', '仍缺部分独立验证和人工审查凭据，整篇评分误差未知。开启后将本轮模型估分记为正式综合分，关闭后仅保留学习参考分。');
+  const tip = el('span', 'r003-tip', '仍缺部分独立验证和人工审查凭据，整篇评分误差未知。开启后本轮计入历史成绩，至少三项有效维度可绘制雷达图。关闭后仅保留学习参考分。');
   tip.id = 'r003-tip-' + id;
   tip.setAttribute('role', 'tooltip');
   info.setAttribute('aria-describedby', tip.id);
@@ -41,9 +43,17 @@ export function scorePanel(id, signal, playClip) {
     ready = true;
     output.replaceChildren(el('strong', '', (saved ? '正式综合分 · ' : '学习参考分 · ') +
       (saved ? data.official_score : data.reference_score).toFixed(2) + ' / 100'));
+    const axes = Object.keys(axisNames).map(k => [k, data.dimensions?.[k]])
+      .filter(([,v]) => Number.isFinite(v) && v >= 0 && v <= 100);
+    if (saved) {
+      if (axes.length >= 3) output.append(chart(axes, axisNames));
+      else output.append(el('p', 'muted', data.engine === 'R003.9'
+        ? '短句模型仅提供综合分，已计入历史成绩。雷达图需要至少三个维度。'
+        : '有效维度少于三项，暂不绘制雷达图。'));
+    }
     if (data.dimensions) {
       const row = el('div', 'r003-grid');
-      for (const [key, title] of Object.entries({accuracy:'准确度', completion:'完整度', fluency:'流利度', prosody:'韵律'})) {
+      for (const [key, title] of Object.entries(axisNames)) {
         const value = data.dimensions[key];
         row.append(el('span', '', title + ' ' + (Number.isFinite(value) ? value.toFixed(1) : '—')));
       }
@@ -56,7 +66,7 @@ export function scorePanel(id, signal, playClip) {
       output.append(listen);
     }
     status.textContent = data.engine + (data.coverage ? ' · 声学覆盖 ' + data.coverage.join(' / ') + ' 词' : ' · 短句') +
-      (data.warnings?.length ? ' · 部分证据有限，请结合原声核对' : '') + ' · 仅用于本轮，不计入历史趋势';
+      (data.warnings?.length ? ' · 部分证据有限，请结合原声核对' : '') + (saved ? ' · 已计入历史成绩' : ' · 参考分不计入历史成绩');
   }
 
   async function load(official) {

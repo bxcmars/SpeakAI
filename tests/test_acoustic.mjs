@@ -40,7 +40,7 @@ async function showReport(t, result, attempt = {}, reference = undefined) {
     else globalThis.document = previousDocument;
   });
   t.mock.method(globalThis, 'fetch', async url => {
-    if (url.endsWith('/r003')) return Response.json({status:'idle', engine:'R003.9'});
+    if (url.endsWith('/r003')) return Response.json(attempt.r003 || {status:'idle', engine:'R003.9'});
     if (url.endsWith('/pronunciada')) return new Response(JSON.stringify(reference ?? { status: 'disabled' }));
     assert.equal(url, '/api/attempts/current/pronunciation');
     return new Response(JSON.stringify({
@@ -50,6 +50,7 @@ async function showReport(t, result, attempt = {}, reference = undefined) {
   const panel = acousticPanel({ attempt_id: 'current', scope: 'sentence', ...attempt }, () => {});
   t.after(panel.close);
   await setImmediate();
+  if (attempt.r003) return panel.section.children.find(child => child.className === 'r003').children[1];
   return panel.section.children.find(child => child.className === (reference ? 'pronunciada-reference' : 'acoustic-results'));
 }
 
@@ -226,3 +227,14 @@ test('R003 starts off, explains evidence gaps and toggles only this recording', 
     assert.deepEqual(calls.at(-1), ['/api/attempts/a/r003?official=' + on, 'POST']);
   }
 });
+
+for (const official of [true, false]) {
+  test('R003 four-axis radar requires opt-in, official=' + official, async t => {
+    const output = await showReport(t, {}, {scope:'article', r003:{
+      engine:'R003.44', status:'ready', reference_score:81, official_score:official ? 81 : null,
+      dimensions:{accuracy:80, completion:99, fluency:76, prosody:82},
+    }});
+    assert.equal(Boolean(chart(output)), official);
+    if (official) assert.deepEqual(chartLabels(chart(output)), ['准确度','完整度','流利度','韵律']);
+  });
+}

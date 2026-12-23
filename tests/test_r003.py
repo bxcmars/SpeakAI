@@ -22,6 +22,29 @@ class R003Tests(unittest.TestCase):
                 self.assertEqual(request(port, "POST", url + "?official=true")[1]["status"], "missing_model")
                 self.assertEqual(request(port, "GET", url)[1]["status"], "idle")
 
+    def test_history_accepts_only_matching_opt_ins(self):
+        with TemporaryDirectory() as folder, patch.object(r003, "predict") as predict:
+            root = Path(folder)
+            path = lambda name: root / name / "reading.wav"
+            reports = []
+            predict.return_value = dict(status="ready", reference_score=80, params=r003.PASSAGE_PARAMS,
+                                        dimensions=dict(accuracy=78, completion=96, fluency=81, prosody=79))
+            for name in ["first", "second", "reference"]:
+                report = dict(attempt_id=name, version_id=2, scope="article", created_at="2026-12-21T12:00:00Z")
+                reports.append(report)
+                path(name).parent.mkdir()
+                path(name).write_bytes(name.encode())
+                r003.assessment(root, path(name), report, SAMPLE, name != "reference")
+            points = r003.history_points(reports, SAMPLE, path)
+            self.assertEqual([p["attempt_id"] for p in points], ["first", "second"])
+            self.assertEqual(points[0]["accuracy"], 78)
+            self.assertEqual(r003.history_points(reports, SAMPLE + " More.", path), [])
+            r003.assessment(root, path("first"), reports[0], SAMPLE, False)
+            self.assertEqual(len(r003.history_points(reports, SAMPLE, path)), 1)
+            path("second").with_name("r003.json").write_text("{")
+            self.assertEqual(r003.history_points(reports, SAMPLE, path), [])
+            self.assertEqual(predict.call_count, 3)
+
     def test_switch_and_scope(self):
         with TemporaryDirectory() as folder, patch.object(r003, "predict") as predict:
             root = Path(folder)

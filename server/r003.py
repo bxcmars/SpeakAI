@@ -45,12 +45,12 @@ def predict(root, audio, text, engine, version):
                    "warnings": data["warnings"], "params": data["params_sha256"],
                    "dimensions": {k: data["dimensions"][k] for k in
                                   ("accuracy", "completion", "fluency", "prosody")}}
-    if type(score) not in (int, float) or not 0 <= score <= 100:
+    if not valid_score(score):
         return {"status": "withheld"}
     return {"status": "ready", "reference_score": score, **details}
 
 
-def assessment(root, audio, report, body, official=None):
+def assessment(root, audio, report, body, official=None, *, history=False):
     if not audio.is_file():
         return {"status": "missing_audio"}
     if report["scope"] == "sentence":
@@ -67,20 +67,24 @@ def assessment(root, audio, report, body, official=None):
     meta = {"engine": engine, "attempt_id": report["attempt_id"], "version_id": report["version_id"],
             "range": [start, end], "rubric": "r003-user-v1", "official_score": None}
     path = audio.with_name("r003.json")
-    if not _lock.acquire(blocking=False):
+    # Atomic replacement lets history read the last committed receipt during inference.
+    if not history and not _lock.acquire(blocking=False):
         return meta | {"status": "busy"}
     try:
         if official is None and not path.exists():
             return meta | {"status": "idle"}
         key = sha256(audio.read_bytes() + text.encode() + json.dumps(meta).encode()).hexdigest()
         saved = json.loads(path.read_bytes()) if path.exists() else {}
-        if saved.get("key") != key:
+        if not valid_receipt(saved, engine) or saved.get("key") != key or any(
+                saved.get(k) != v for k, v in meta.items() if k != "official_score"):
             if official is None:
                 return meta | {"status": "idle"}
             result = predict(root, audio, text, engine, report["version_id"])
             if result["status"] != "ready":
                 return meta | result
             saved = meta | result | {"key": key}
+            if not valid_receipt(saved, engine):
+                return meta | {"status": "withheld"}
         if official is not None:
             saved["official_score"] = saved["reference_score"] if official else None
             temp = path.with_suffix(".tmp")
@@ -88,4 +92,49 @@ def assessment(root, audio, report, body, official=None):
             temp.replace(path)
         return saved
     finally:
-        _lock.release()
+        if not history:
+            _lock.release()
+
+
+AXES = ("accuracy", "completion", "fluency", "prosody")
+PASSAGE_PARAMS = "f32803ad74dfa2eea6d97b640c8388a75947e33cd1287a8e112abe96c9a6841c"
+
+
+def valid_score(value):
+    return type(value) in (int, float) and 0 <= value <= 100
+
+
+def valid_receipt(data, engine):
+    if not isinstance(data, dict) or data.get("status") != "ready" or not valid_score(data.get("reference_score")):
+        return False
+    official = data.get("official_score")
+    if official is not None and (not valid_score(official) or official != data["reference_score"]):
+        return False
+    if engine == SHORT:
+        return "dimensions" not in data
+    return (data.get("params") == PASSAGE_PARAMS and isinstance(data.get("dimensions"), dict)
+            and all(v is None or valid_score(v) for v in data["dimensions"].values()))
+
+
+def history_points(reports, body, audio_path):
+    """Read saved opt-ins only. Never start an engine or rely on ASR metrics."""
+    points = []
+    for report in reports:
+        audio = audio_path(report["attempt_id"])
+        if not audio.with_name("r003.json").is_file() or not report.get("created_at"):
+            continue
+        try:
+            data = assessment(None, audio, report, body, history=True)
+        except (OSError, ValueError, TypeError, KeyError):
+            continue
+        score = data.get("official_score")
+        if (data.get("status") != "ready" or not valid_score(score)
+                or score != data.get("reference_score")):
+            continue
+        axes = {}
+        if data["engine"] == PASSAGE:
+            axes = {k: round(v, 2) for k, v in data["dimensions"].items() if k in AXES and valid_score(v)}
+        points.append({k: data[k] for k in ("attempt_id", "version_id", "range", "engine", "rubric")} |
+                      {"created_at": report["created_at"], "scope": report["scope"],
+                       "overall": score, **axes})
+    return points

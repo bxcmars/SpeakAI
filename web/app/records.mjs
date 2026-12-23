@@ -371,9 +371,11 @@ export async function showRecords(root, { route, navigate, reload, replaceRoute 
         const identity = el('div', 'record-title');
         identity.append(el('strong', '', item.title), el('span', 'muted', '第 ' + item.version + ' 版 · ' + (showRetries ? '重读' : '整篇首读')
           + (item.retry_count ? ' · ' + item.retry_count + ' 次重读' : '') + (item.deleted ? ' · 文章已删除' : '')));
+        if (item.r003) identity.append(el('strong', 'record-score',
+          '正式综合分 ' + item.r003.overall.toFixed(2) + ' · ' + item.r003.engine));
         if (item.sentence_text) identity.append(el('span', 'retry-excerpt', item.sentence_text));
         if (!item.deleted) {
-          const practiceHere = button('专项训练', 'target', 'record-practice');
+          const practiceHere = button(item.r003 ? '成绩与专项训练' : '专项训练', 'target', 'record-practice');
           practiceHere.onclick = () => openPractice(item.first_attempt_id ?? item.attempt_id);
           identity.append(practiceHere);
         }
