@@ -109,6 +109,7 @@ select { text-overflow: ellipsis; }
 .search-box { flex: 1; min-width: 0; position: relative; }
 .search-box svg { position: absolute; top: 50%; left: 14px; transform: translateY(-50%); color: #69708c; pointer-events: none; }
 .search-box input { width: 100%; padding-left: 44px; min-height: 46px; }
+.toolbar .clear-history { flex: none; }
 .toolbar select { min-width: min(180px, 100%); }
 .article-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .article-card { display: flex; flex-direction: column; align-items: stretch; padding: 20px; gap: 12px; min-height: 253px; }

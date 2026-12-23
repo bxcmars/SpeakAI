@@ -218,8 +218,14 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         return version
 
     @api.get("/api/articles")
-    def list_articles(store: Store, deleted: bool = False) -> list[dict]:
-        return store.list_articles(deleted)
+    def list_articles(store: Store, deleted: bool = False, include_history: bool = False) -> list[dict]:
+        return store.list_articles(deleted, include_history=include_history)
+
+    @api.delete("/api/article-trash")
+    def purge_articles(ids: list[int], store: Store, all_deleted: bool = False):
+        if not store.purge_articles(ids, all_deleted=all_deleted):
+            raise HTTPException(409, "已删除列表已变化，请刷新后再试。")
+        return {"removed": len(set(ids))}
 
     def _set_article_deleted(article_id: int, store: Store, deleted: bool) -> dict:
         if not store.set_deleted(article_id, deleted):

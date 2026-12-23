@@ -11,6 +11,29 @@ from test_reading_comparison import MODEL
 
 
 class HistoryClearTests(unittest.TestCase):
+    def test_purge_only_confirmed_trash_preserves_history(self):
+        with TemporaryDirectory() as folder:
+            store = ArticleStore(Path(folder) / "test.sqlite3")
+            a, b, c = [store.create(title, "Read aloud.") for title in "ABC"]
+            store.save_attempt("first", a["version_id"], "{}")
+            x, y, z = [item["article_id"] for item in (a, b, c)]
+            store.set_deleted(x, True)
+            store.set_deleted(y, True)
+            self.assertFalse(store.purge_articles([z]))
+            self.assertFalse(store.purge_articles([x], all_deleted=True))
+            self.assertTrue(store.purge_articles([x]))
+            self.assertFalse(store.set_deleted(x, False))
+            self.assertTrue(store.get(x)["purged"])
+            self.assertTrue(store.purge_articles([y], all_deleted=True))
+            self.assertIsNone(store.get(y))
+            self.assertEqual(store.list_articles(True), [])
+            self.assertEqual(len(store.list_articles(True, include_history=True)), 1)
+            self.assertEqual(len(store.learning_activity()), 1)
+            self.assertEqual(store.get(z), c)
+            store.clear_history(["first"])
+            self.assertIsNone(store.get(x))
+
+
     def test_clear_snapshots_history_and_keeps_articles(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "test.sqlite3"

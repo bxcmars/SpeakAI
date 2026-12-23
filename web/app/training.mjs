@@ -1067,7 +1067,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       if (retryTarget.kind === 'sentence') return { firstAttemptId: first.attempt_id, sentenceId: retryTarget.id };
       return { firstAttemptId: first.attempt_id, retrySegmentId: retryTarget.id };
     },
-    blockMessage: () => article.deleted ? '这篇文章已移到「已删除」。恢复文章后即可继续练习。'
+    blockMessage: () => article.purged ? '文章已彻底删除，仅保留历史报告和原声。' : article.deleted ? '这篇文章已移到「已删除」。恢复文章后即可继续练习。'
       : readingTokens === 0 ? '这个范围没有可评测的词或数字。' : readingTokens > 500
       ? '这个范围超过 500 个词或数字。请先在文章库将所需部分另存为短文。' : '',
     onChange: updateActions, stopPlayback,

@@ -49,6 +49,9 @@ CREATE INDEX IF NOT EXISTS retries_by_first_attempt ON attempt_retries(first_att
 CREATE TABLE IF NOT EXISTS deleted_articles (
     article_id INTEGER PRIMARY KEY REFERENCES articles(id)
 );
+CREATE TABLE IF NOT EXISTS purged_articles (
+    article_id INTEGER PRIMARY KEY REFERENCES deleted_articles(article_id)
+);
 CREATE TABLE IF NOT EXISTS favorites (
     article_id INTEGER PRIMARY KEY REFERENCES articles(id),
     selected INTEGER NOT NULL
@@ -149,6 +152,8 @@ class ArticleStore:
             result = self._with_segments(db, row)
             if db.execute("SELECT 1 FROM deleted_articles WHERE article_id = ?", (article_id,)).fetchone():
                 result["deleted"] = True
+                if db.execute("SELECT 1 FROM purged_articles WHERE article_id=?", (article_id,)).fetchone():
+                    result["purged"] = True
             return result
 
     def set_deleted(self, article_id: int, deleted: bool) -> bool:
@@ -156,13 +161,37 @@ class ArticleStore:
             db.execute("BEGIN IMMEDIATE")
             if not db.execute("SELECT 1 FROM articles WHERE id = ?", (article_id,)).fetchone():
                 return False
+            if db.execute("SELECT 1 FROM purged_articles WHERE article_id=?", (article_id,)).fetchone():
+                return False
             if deleted:
                 db.execute("INSERT OR IGNORE INTO deleted_articles VALUES (?)", (article_id,))
             else:
                 db.execute("DELETE FROM deleted_articles WHERE article_id = ?", (article_id,))
             return True
 
-    def list_articles(self, deleted: bool = False) -> list[dict]:
+    @staticmethod
+    def _discard_unused_versions(db):
+        # Keep IDs reserved and preserve the original text needed by saved reports.
+        unused = """SELECT id FROM article_versions WHERE article_id IN (SELECT article_id FROM purged_articles)
+                    AND id NOT IN (SELECT version_id FROM attempts)"""
+        db.execute(f"DELETE FROM segments WHERE version_id IN ({unused})")
+        db.execute(f"DELETE FROM article_versions WHERE id IN ({unused})")
+
+    def purge_articles(self, ids, *, all_deleted=False):
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            trash = {r[0] for r in db.execute(
+                "SELECT article_id FROM deleted_articles EXCEPT SELECT article_id FROM purged_articles")}
+            if not ids or not set(ids).issubset(trash):
+                return False
+            if (all_deleted and set(ids) != trash) or (not all_deleted and len(ids) != 1):
+                return False
+            db.executemany("INSERT INTO purged_articles VALUES (?)", [(i,) for i in set(ids)])
+            db.execute("DELETE FROM favorites WHERE article_id IN (SELECT article_id FROM purged_articles)")
+            self._discard_unused_versions(db)
+            return True
+
+    def list_articles(self, deleted: bool = False, *, include_history=False) -> list[dict]:
         with closing(self._connect()) as db:
             rows = db.execute(
                 """
@@ -174,8 +203,9 @@ class ArticleStore:
                     GROUP BY article_id
                 ) current ON v.article_id = current.article_id AND v.version = current.version
                 WHERE EXISTS (SELECT 1 FROM deleted_articles d WHERE d.article_id = v.article_id) = ?
+                  AND (? OR v.article_id NOT IN (SELECT article_id FROM purged_articles))
                 ORDER BY v.id DESC
-                """, (deleted,)
+                """, (deleted, include_history)
             )
             return [dict(row, deleted=True) if deleted else dict(row) for row in rows]
 
@@ -325,6 +355,7 @@ class ArticleStore:
             for table in ("misrecognitions", "practice_tasks", "review_words", "pronunciation_reports",
                           "attempt_retries", "attempts"):
                 db.execute(f"DELETE FROM {table}")
+            self._discard_unused_versions(db)
             return snapshot.name
 
     def learning_activity(self) -> list[dict]:

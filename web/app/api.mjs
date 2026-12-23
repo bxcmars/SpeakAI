@@ -14,7 +14,9 @@ const attemptPath = id => '/api/attempts/' + encodeURIComponent(id);
 export const clearHistory = ids => save('/api/learning-activity', ids, 'DELETE');
 export const getActivity = () => request('/api/learning-activity');
 export const listArticles = () => request('/api/articles');
-export const listDeletedArticles = () => request('/api/articles?deleted=true');
+export const listDeletedArticles = (history = false) =>
+  request('/api/articles?deleted=true' + (history ? '&include_history=true' : ''));
+export const purgeArticles = (ids, all) => save('/api/article-trash?all_deleted=' + all, ids, 'DELETE');
 export const getArticle = (id, version) => request(articlePath(id) + (version == null ? '' : '?version_id=' + encodeURIComponent(version)));
 export const getAttempt = id => request(attemptPath(id));
 export const getRetries = id => request(attemptPath(id) + '/retries');

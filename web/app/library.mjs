@@ -1,5 +1,5 @@
 import {
-  allHistory, deleteArticle, getArticle, getFavorites, listArticles, listDeletedArticles, restoreArticle, saveFavorite,
+  allHistory, deleteArticle, purgeArticles, getArticle, getFavorites, listArticles, listDeletedArticles, restoreArticle, saveFavorite,
 } from './api.mjs';
 import { formatDate, recentFirst, routeFor } from './model.mjs';
 import { button, el, heading, icon, iconButton, link, select, showError, stat, statusBox } from './ui.mjs';
@@ -59,7 +59,10 @@ export async function showLibrary(root, { openEditor, reload }) {
   const searchBox = el('div', 'search-box');
   searchBox.append(icon('search'), search);
   const ordering = select('文章排序', [['updated', '排序：最近更新'], ['practice', '排序：最近练习'], ['title', '排序：按标题']]);
-  toolbar.append(searchBox, ordering);
+  const emptyTrash = button('清空全部', null, 'button clear-history');
+  emptyTrash.hidden = true;
+  emptyTrash.onclick = () => purge();
+  toolbar.append(searchBox, ordering, emptyTrash);
   const grid = el('section', 'article-grid');
   grid.setAttribute('aria-label', '文章列表');
   const feedback = el('p', 'muted');
@@ -73,6 +76,29 @@ export async function showLibrary(root, { openEditor, reload }) {
   root.replaceChildren(layout);
   let articles;
   const pending = new Set();
+
+  const trash = () => articles.filter(item => item.deleted);
+  async function purge(article) {
+    if (pending.size) return;
+    const targets = article ? [article] : trash();
+    const label = article ? '《' + article.title + '》' : '「已删除」中的全部 ' + targets.length + ' 篇文章（含搜索未显示的文章）';
+    if (!targets.length || !window.confirm('彻底删除' + label + '？删除后无法恢复。已有学习记录、对应原文和录音仍保留。')) return;
+    const ids = new Set(targets.map(item => item.article_id));
+    for (const id of ids) pending.add(id);
+    feedback.hidden = true;
+    render();
+    try {
+      await purgeArticles([...ids], !article);
+      articles = articles.filter(item => !ids.has(item.article_id));
+      feedback.textContent = article ? '已彻底删除《' + article.title + '》。' : '已清空「已删除」。';
+    } catch (error) {
+      feedback.textContent = error.message;
+    } finally {
+      for (const id of ids) pending.delete(id);
+      feedback.hidden = false;
+      render();
+    }
+  }
 
   function deletionControl(article, card) {
     const restoring = article.deleted;
@@ -150,7 +176,10 @@ export async function showLibrary(root, { openEditor, reload }) {
     const actions = el('div', 'card-actions');
     const deletion = deletionControl(article, item);
     if (article.deleted) {
-      actions.append(deletion);
+      const remove = button('彻底删除', null, 'button clear-history');
+      remove.disabled = pending.size > 0;
+      remove.onclick = () => purge(article);
+      actions.append(deletion, remove);
     } else {
       name.style.marginRight = 'auto';
       row.append(favoriteControl(article), deletion);
@@ -176,6 +205,8 @@ export async function showLibrary(root, { openEditor, reload }) {
   function render() {
     filterButtons.forEach((control, index) => control.setAttribute('aria-pressed', String(filters[index][0] === filter)));
     if (!articles) return;
+    emptyTrash.hidden = filter !== 'deleted';
+    emptyTrash.disabled = pending.size > 0 || !trash().length;
     renderStats();
     const term = search.value.trim().toLocaleLowerCase();
     const visible = articles.filter(article => Boolean(article.deleted) === (filter === 'deleted'));
@@ -191,7 +222,7 @@ export async function showLibrary(root, { openEditor, reload }) {
     grid.replaceChildren(...matching.map(card));
     if (matching.length) return;
     if (filter === 'deleted' && !visible.length) {
-      grid.append(statusBox('没有已删除的文章', '删除的文章会出现在这里，可以随时恢复。', 'close'));
+      grid.append(statusBox('没有已删除的文章', '移入这里的文章可以恢复，也可以彻底删除。', 'close'));
     } else if (!visible.length) {
       const action = button('导入第一篇文章', 'plus', 'button primary');
       action.addEventListener('click', () => openEditor(null, 'library'));

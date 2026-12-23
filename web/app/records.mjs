@@ -370,7 +370,7 @@ export async function showRecords(root, { route, navigate, reload, replaceRoute 
 
   render();
   try {
-    const [active, deleted] = await Promise.all([listArticles(), listDeletedArticles()]);
+    const [active, deleted] = await Promise.all([listArticles(), listDeletedArticles(true)]);
     articles = [...active, ...deleted];
     history = [];
     for (let index = 0; index < articles.length; index += 8) {
