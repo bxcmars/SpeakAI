@@ -240,7 +240,7 @@ select { text-overflow: ellipsis; }
 .feedback .acoustic-panel > .panel-title { margin-bottom: 0; }
 .acoustic-panel > .button { justify-self: start; }
 .acoustic-details { color: var(--strong); font-size: 14px; }
-.acoustic-details .finding { margin-top: 7px; }
+.pause-details .finding, .acoustic-details .finding { margin-top: 7px; }
 .acoustic-details > .button { margin-top: 8px; }
 .acoustic-results:empty { display: none; }
 .pronunciada-reference { display: grid; gap: 7px; }

@@ -1009,14 +1009,19 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     }
 
     const analysis = activeReport.pause_analysis;
-    for (const pause of analysis?.pauses ?? []) {
-      findings.append(evidenceRow(pauseLabels[pause.kind] ?? '停顿',
-        pause.start_seconds.toFixed(2) + '–' + pause.end_seconds.toFixed(2) + ' 秒 · 持续 ' + pause.duration_seconds.toFixed(2) + ' 秒',
-        pause.audio_url));
+    if (analysis?.pauses?.length) {
+      const details = el('details', 'transcript pause-details');
+      details.append(el('summary', '', '停顿记录 · ' + analysis.pauses.length + ' 处'),
+        el('p', '', '换句时短暂停顿很自然。这里记录停顿时间，供回听参考。'));
+      for (const pause of analysis.pauses) {
+        details.append(evidenceRow(pauseLabels[pause.kind] ?? '停顿',
+          pause.start_seconds.toFixed(2) + '–' + pause.end_seconds.toFixed(2) + ' 秒 · 持续 ' + pause.duration_seconds.toFixed(2) + ' 秒',
+          pause.audio_url));
+      }
+      reports.append(details);
     }
-    if (analysis?.status === 'unavailable') findings.append(el('p', 'muted', '本次停顿分析暂不可用。'));
-    if (analysis?.status === 'no_reliable_speech') findings.append(el('p', 'muted', '可用于停顿分析的语音不足。'));
-    if (analysis?.status === 'measured' && !analysis.pauses.length) findings.append(el('p', 'muted', '未检出符合报告条件的内部停顿。'));
+    if (analysis?.status === 'unavailable') reports.append(el('p', 'muted', '本次停顿分析暂不可用。'));
+    if (analysis?.status === 'no_reliable_speech') reports.append(el('p', 'muted', '可用于停顿分析的语音不足。'));
     const summary = retrySummary(first, activeReport);
     if (summary) {
       reports.append(el('p', 'retry-summary', '原始识别对照 · ' + summary));
