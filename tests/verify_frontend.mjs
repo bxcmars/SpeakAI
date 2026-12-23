@@ -494,6 +494,7 @@ async function verifyAmbiguousReading() {
           + JSON.stringify(finding.audio_url) + ') && document.querySelector(".word-review audio").currentTime > 0'), 'fresh exact context');
       }
       if (row === retry) assert.match(await page.evaluate('document.querySelector(".retry-summary").textContent'), /重读转写匹配 [1-9]/);
+      await page.click('.integrity-panel > summary');
       const labels = row === first ? [['疑似漏读或词时间偏移，需核听', finding.audio_url]]
         : [['首读', item.first_context_audio_url], ['重读', item.retry_context_audio_url]];
       for (const [label, path] of labels) {
@@ -696,6 +697,11 @@ try {
     await page.click('.word-review .next-review');
     assert.doesNotMatch(await page.evaluate('document.querySelector(".word-review strong").textContent'), /aloud/);
     await page.click('.word-review .icon-button');
+    assert.equal(await page.has('.integrity-panel[open]'), false);
+    await page.waitFor('.acoustic-panel .correction-title');
+    await page.waitFor('.feedback .retry-actions');
+    await page.click('.integrity-panel > summary');
+    await page.waitFor('.integrity-panel[open] .findings .finding');
     await page.click('.findings .finding .icon-button');
     await until(() => page.evaluate('document.querySelector(".clip-player").currentTime > 0'), 'omission excerpt playback');
     await page.click('.findings .dispute');
@@ -734,10 +740,12 @@ try {
     await page.click('.today-retry');
     await page.waitFor('.retry-actions select:focus');
     await page.waitFor('.findings .finding .slim');
+    await page.click('.integrity-panel > summary');
     await page.click('.findings .finding .slim');
     await page.waitFor('.target-bar:not([hidden])');
     const retryId = await page.record(6900, false);
     const report = await (await fetch(base + '/api/attempts/' + retryId)).json();
+    assert.equal(await page.has('.integrity-panel[open]'), false);
     assert.equal(report.first_attempt_id, first.id);
     assert.equal(report.retry_segment_id, 0);
     assert.equal(await page.evaluate('new URLSearchParams(location.hash.split("?")[1]).get("attempt")'), retryId);

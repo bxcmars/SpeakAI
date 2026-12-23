@@ -215,7 +215,12 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   const overview = panel('评测结果', 'target');
   const reports = el('div', 'report-content');
   overview.append(reports);
-  const evidence = panel('待改进内容', 'volume');
+  const evidence = el('details', 'panel integrity-panel');
+  const integrityTitle = el('summary', '', '朗读完整性检查');
+  evidence.append(integrityTitle);
+  const practice = panel('专项训练', 'target');
+  const exercises = el('div', 'report-content');
+  practice.append(exercises);
   const findings = el('div', 'findings');
   const clip = el('audio', 'audio clip-player');
   clip.controls = true;
@@ -225,7 +230,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   const clipStatus = el('p', 'inline-message');
   clipStatus.setAttribute('role', 'status');
   evidence.append(findings, clipStatus, clip);
-  aside.append(overview, evidence);
+  aside.append(overview);
   left.append(reader);
   workspace.append(left, aside);
   main.replaceChildren(workspace);
@@ -817,13 +822,13 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   }
   leaveRetry.addEventListener('click', () => setTarget(null));
 
-  function evidenceRow(label, description, audioUrl, onRetry) {
+  function evidenceRow(label, description, audioUrl, onRetry, host = evidence) {
     const row = el('div', 'finding');
     const top = el('div', 'finding-top');
     top.append(el('strong', '', label));
     if (audioUrl) {
       const play = iconButton('回听 ' + label, 'volume');
-      play.addEventListener('click', () => playClip(audioUrl, '回听 ' + label));
+      play.addEventListener('click', () => playClip(audioUrl, '回听 ' + label, undefined, host));
       top.append(play);
     }
     row.append(top);
@@ -881,10 +886,13 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     clipStatus.textContent = '';
     reports.replaceChildren();
     findings.replaceChildren();
+    exercises.replaceChildren();
+    practice.remove();
+    evidence.remove();
+    evidence.open = false;
     actions.length = 0;
     if (!activeReport) {
-      reports.append(statusBox('完成一次朗读后查看结果', '提交录音即可回听原声、查看疑似朗读问题和停顿。', 'mic'));
-      findings.append(el('p', 'muted', '可先听示范读音，再开始录音。'));
+      reports.append(statusBox('完成一次朗读后查看结果', '提交后可回听原声、查看发音表现，选一句重读练习。', 'mic'));
       paintText();
       return;
     }
@@ -933,7 +941,8 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     const transcription = el('p', '', activeReport.transcript || '这段录音没有可显示的识别文本。');
     transcription.lang = 'en';
     transcript.append(transcription);
-    reports.append(reportSelect, metrics, player, playbackMessage, transcript);
+    reports.append(reportSelect, player, playbackMessage);
+    findings.append(metrics, transcript);
 
     retryChoice = select('重读范围', [['', '选择完整句或句段']]);
     for (const [label, targets] of [['完整句', sentences], ['按标点分段', article.retry_segments]]) {
@@ -958,12 +967,12 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     const actionBox = el('div', 'retry-actions');
     actionBox.append(retryChoice, retryJump);
     if (!article.deleted) {
-      if (!isRetry) reports.append(el('p', 'muted', '想再练一句？选择下方重读范围，点击“开始重读”，录音后提交即可对照首读。'));
-      reports.append(actionBox);
+      exercises.append(el('p', 'muted', '选一句重读，提交后与首读对照。'), actionBox,
+        link('进入专项训练', routeFor('records', { view: 'practice', attempt: first.attempt_id }), 'target', 'button secondary slim'));
     }
 
     if (!activeReport.findings?.length) findings.append(el('p', 'muted', '本次转写没有标出疑似朗读问题。'));
-    else findings.append(el('p', 'muted', '这些提示来自转写对齐，请回听原声核对。'));
+    else findings.append(el('p', 'muted', '漏读、替换、增读、重复均为转写提示，请回听核对，不计入发音分。'));
 
     const report = activeReport;
     const reviewCount = el('p', 'review-note');
@@ -1016,7 +1025,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       for (const pause of analysis.pauses) {
         details.append(evidenceRow(pauseLabels[pause.kind] ?? '停顿',
           pause.start_seconds.toFixed(2) + '–' + pause.end_seconds.toFixed(2) + ' 秒 · 持续 ' + pause.duration_seconds.toFixed(2) + ' 秒',
-          pause.audio_url));
+          pause.audio_url, undefined, details));
       }
       reports.append(details);
     }
@@ -1024,9 +1033,9 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     if (analysis?.status === 'no_reliable_speech') reports.append(el('p', 'muted', '可用于停顿分析的语音不足。'));
     const summary = retrySummary(first, activeReport);
     if (summary) {
-      reports.append(el('p', 'retry-summary', '原始识别对照 · ' + summary));
+      findings.append(el('p', 'retry-summary', '原始识别对照 · ' + summary));
       if (first.findings?.some(f => f.user_disputed) || activeReport.findings?.some(f => f.user_disputed)) {
-        reports.append(el('p', 'muted', '对照保留原始转写结果，包含手动标记的误识别。请以回听为准。'));
+        findings.append(el('p', 'muted', '对照保留原始转写结果，包含手动标记的误识别。请以回听为准。'));
       }
     }
     for (const comparison of summary ? activeReport.comparison : []) {
@@ -1050,6 +1059,8 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     acoustic = acousticPanel(activeReport, (url, label) => playClip(url, label, undefined, acoustic.section),
       { singleSentence: sentences.length === 1, coach });
     aside.append(acoustic.section);
+    if (!article.deleted) aside.append(practice);
+    aside.append(evidence);
     paintText();
     if (markers.length) {
       const locate = button('在原文核听', 'target', 'button secondary slim locate-review');
@@ -1057,7 +1068,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
         markers[0].focus();
         markers[0].click();
       });
-      reports.append(locate);
+      findings.insertBefore(locate, transcript);
     }
   }
 
