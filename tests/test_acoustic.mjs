@@ -135,3 +135,15 @@ for (const official of [true, false]) {
     if (official) assert.deepEqual(chartLabels(chart(output)), ['准确度','完整度','流利度','韵律']);
   });
 }
+
+test('practice advice compares displayed scores and accounts for limited evidence', async () => {
+  const {practiceAdvice} = await import('../web/app/r003.mjs');
+  const axes = [['accuracy',86.2],['completion',99.9],['fluency',92.1],['prosody',89.3]];
+  assert.match(practiceAdvice(axes, {}, 'us'), /完整度.*准确度.*「us」.*跟读/);
+  for (const [key, pattern] of [['completion',/读全/],['fluency',/段内停顿/],['prosody',/语调/]]) {
+    assert.match(practiceAdvice([[key,70],['accuracy',90]], {}, 'us'), pattern);
+  }
+  assert.match(practiceAdvice([], {coverage:[2,6]}), /局部参考.*分项不足/);
+  assert.match(practiceAdvice([['accuracy',80.01],['prosody',80.02]], {}), /相同/);
+  assert.match(practiceAdvice([], {}, 'read'), /「read」/);
+});

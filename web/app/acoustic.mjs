@@ -33,14 +33,20 @@ function abilityChart(metrics, names) {
   return graph;
 }
 
-export function correctionWords(words, report, cues, phones) {
-  const groups = new Map();
+function* replayWords(words, report, cues) {
   for (const cue of cues) {
     const interval = cue?.seconds;
     if (!Array.isArray(interval) || interval.length !== 2 || !interval.every(Number.isFinite)
         || interval[0] < 0 || interval[0] >= interval[1]) continue;
     const word = replayTarget(words, report, cue);
-    if (!word) continue;
+    if (word) yield {word, cue};
+  }
+}
+
+function correctionWords(targets, phones) {
+  const groups = new Map();
+  for (const {word, cue} of targets) {
+    const interval = cue.seconds;
     for (const phone of phones) {
       if (phone.start_offset !== word.start || phone.end_offset !== word.end ||
           phone.quality !== 'candidate' || !phone.audio_url ||
@@ -72,16 +78,16 @@ export function acousticPanel(report, {words = [], coach} = {}) {
     return analyzePronunciation(report.attempt_id, signal);
   }
 
-  async function show(cues) {
-    if (!Array.isArray(cues)) return note('本轮缺少可定位的发音证据。');
-    if (!cues.length) return note('已分析的片段中没有需要重点练习的词。');
+  async function show(targets) {
+    if (!targets) return note('本轮缺少可定位的发音证据。');
+    if (!targets.length) return note('已分析的片段中没有需要重点练习的词。');
     if (analysis) return;
     note('正在核对建议复听的单词…');
     try {
       analysis = analyze();
       const result = await analysis;
       if (signal.aborted) return;
-      const groups = correctionWords(words, report, cues, result.phones ?? []);
+      const groups = correctionWords(targets, result.phones ?? []);
       if (!groups.length) return note('现有证据不足以给出具体的纠正建议。');
       correction.replaceChildren();
       for (const group of groups) {
@@ -96,7 +102,12 @@ export function acousticPanel(report, {words = [], coach} = {}) {
       if (!signal.aborted) note('本次发音分析未完成，请稍后重新打开报告。');
     }
   }
-  section.append(scorePanel(report.attempt_id, signal, abilityChart, correction, show),
+  function onEvidence(cues) {
+    const targets = Array.isArray(cues) ? [...replayWords(words, report, cues)] : null;
+    show(cues?.length && !targets?.length ? null : targets);
+    return targets?.[0]?.word.text;
+  }
+  section.append(scorePanel(report.attempt_id, signal, abilityChart, correction, onEvidence),
     el('h3', 'correction-title', '发音纠正'), correction);
   return { section, close: () => lifecycle.abort() };
 }
