@@ -139,6 +139,20 @@ class ArticleApiTests(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertIn(b'id="primary-nav"', page)
 
+    def test_reload_fetches_current_ui_even_with_cached_validators(self):
+        with running_server(self.database) as port:
+            for path in ("/app/", "/app/styles.css", "/app/app.mjs", "/app/training.mjs",
+                         "/app/icons.svg", "/recording-check/recording.mjs"):
+                with self.subTest(path=path):
+                    _, headers, original = raw_request(port, "GET", path)
+                    self.assertEqual(headers["Cache-Control"], "no-store")
+                    cached = {"If-None-Match": headers["ETag"], "If-Modified-Since": headers["Last-Modified"]}
+                    status, fresh, body = raw_request(port, "GET", path, headers=cached)
+                    self.assertEqual(status, 200)
+                    self.assertEqual(fresh["Cache-Control"], "no-store")
+                    self.assertTrue(body)
+                    self.assertEqual(body, original)
+
     def test_save_edit_and_read_both_versions_after_service_restart(self):
         edit = SAMPLE.replace("class", "school")
         with running_server(self.database) as port:

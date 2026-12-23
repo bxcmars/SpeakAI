@@ -36,6 +36,13 @@ _LOGGER = logging.getLogger(__name__)
 _MULTIPART_OVERHEAD = 64 * 1024
 
 
+class _FreshWebFiles(StaticFiles):
+    # Stable asset URLs are reused across local upgrades, including nested JS imports.
+    def file_response(self, full_path, stat_result, scope, status_code=200):
+        return FileResponse(full_path, stat_result=stat_result, status_code=status_code,
+                            headers={"Cache-Control": "no-store"})
+
+
 class Flag(BaseModel):
     selected: bool
 
@@ -172,8 +179,8 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
 
     api = FastAPI(title="SpeakAI", lifespan=lifespan, docs_url=None, redoc_url=None)
     web_directory = Path(__file__).resolve().parents[1] / "web"
-    api.mount("/recording-check", StaticFiles(directory=web_directory / "recording-check", html=True), name="recording-check")
-    api.mount("/app", StaticFiles(directory=web_directory / "app", html=True), name="app")
+    api.mount("/recording-check", _FreshWebFiles(directory=web_directory / "recording-check", html=True), name="recording-check")
+    api.mount("/app", _FreshWebFiles(directory=web_directory / "app", html=True), name="app")
 
     @api.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
     def home() -> RedirectResponse:
