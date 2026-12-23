@@ -53,6 +53,34 @@ class HistoryClearTests(unittest.TestCase):
             self.assertEqual(len(backup.learning_activity()), 2)
             self.assertEqual(backup.list_retries("first"), [backup.get_attempt("retry")])
 
+    def test_delete_one_requires_exact_retry_set_and_preserves_other_attempts(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / "test.sqlite3"
+            store = ArticleStore(path)
+            article = store.create("Sample", "Read aloud.")
+            for name, parent in [("first", None), ("other", None), ("r1", "first"), ("r2", "first")]:
+                store.save_attempt(name, article["version_id"], "{}", first_attempt_id=parent)
+                store.save_pronunciation(name, "{}")
+            with running_server(path, local_directory=root) as port:
+                def remove(name, retries):
+                    return request(port, "DELETE", "/api/attempts/" + name, json.dumps(retries), "application/json")
+                self.assertEqual(remove("first", ["r1"])[0], 409)
+                self.assertEqual(remove("r1", ["other"])[0], 409)
+                self.assertEqual(len(store.learning_activity()), 4)
+                status, result = remove("r1", [])
+                self.assertEqual(status, 200, result)
+                snapshot = ArticleStore(root / "backups" / result["backup"])
+                self.assertEqual(len(snapshot.list_retries("first")), 2)
+                self.assertEqual(len(store.list_retries("first")), 1)
+                self.assertIsNone(store.get_pronunciation("r1"))
+                self.assertEqual(remove("first", ["r2"])[0], 200)
+                self.assertEqual(remove("first", [])[0], 409)
+                self.assertIsNone(store.get_attempt("r2"))
+                self.assertEqual(store.get_attempt("other"), "{}")
+                self.assertEqual(store.get_pronunciation("other"), "{}")
+                self.assertEqual(store.get(article["article_id"]), article)
+
     def test_backup_failure_retains_history(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "test.sqlite3"

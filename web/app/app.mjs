@@ -5,7 +5,7 @@ import { showLibrary } from './library.mjs';
 import { parseRoute, routeFor } from './model.mjs';
 import { showRecords } from './records.mjs';
 import { showTraining } from './training.mjs';
-import { el, showError } from './ui.mjs';
+import { askConfirmation, el, showError } from './ui.mjs';
 
 const content = document.getElementById('content');
 const primary = document.getElementById('primary-nav');
@@ -84,8 +84,11 @@ function restoreEntry() {
   }
 }
 
-function navigate(hash, fromHistory = false) {
+let decidingLeave = false;
+async function navigate(hash, fromHistory = false) {
+  if (decidingLeave) return;
   if (restoring) return;
+  if (fromHistory) document.querySelector('.app-confirm .secondary')?.click();
   if (activeHash === hash) {
     if (fromHistory && Number.isInteger(history.state?.speakaiEntry)) entryIndex = history.state.speakaiEntry;
     return;
@@ -94,9 +97,15 @@ function navigate(hash, fromHistory = false) {
     if (fromHistory) restoreEntry();
     return;
   }
-  if (leaveTraining?.dirty() && !window.confirm('这段录音尚未提交。离开会丢弃它，确定离开吗？')) {
-    if (fromHistory) restoreEntry();
-    return;
+  if (leaveTraining?.dirty()) {
+    decidingLeave = true;
+    const leave = await askConfirmation('离开朗读训练？', '丢弃并离开', '这段录音尚未提交，离开后将丢失。');
+    decidingLeave = false;
+    if (!leave) {
+      if ((location.hash || '#home') !== activeHash) restoreEntry();
+      return;
+    }
+    if (fromHistory) hash = location.hash || '#home';
   }
   activeHash = hash;
   if (!fromHistory) history.pushState({ speakaiEntry: ++entryIndex }, '', hash);
@@ -121,10 +130,4 @@ function syncLocation() {
 }
 window.addEventListener('popstate', syncLocation);
 window.addEventListener('hashchange', syncLocation);
-window.addEventListener('beforeunload', event => {
-  if (leaveTraining?.dirty() || leaveTraining?.busy()) {
-    event.preventDefault();
-    event.returnValue = '';
-  }
-});
 render();

@@ -1,6 +1,6 @@
 import { startRecording } from '/recording-check/recording.mjs';
 import { submitRecording } from './api.mjs';
-import { button, el, icon } from './ui.mjs';
+import { askConfirmation, button, el, icon } from './ui.mjs';
 
 export function clockText(seconds) {
   const whole = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
@@ -37,7 +37,7 @@ export function makeRecorder({ target, blockMessage, onChange, stopPlayback, onS
   preview.setAttribute('aria-label', '提交前试听录音');
   const draftControls = el('div', 'draft-controls');
   const upload = button('提交评测', 'check', 'button primary');
-  draftControls.append(el('p', 'muted', '录音将用于本次朗读分析。'), preview, upload);
+  draftControls.append(el('p', 'muted', '请先提交录音，刷新或关闭页面会丢失未提交的录音。'), preview, upload);
   const meter = el('meter', 'mic-level');
   meter.setAttribute('aria-label', '麦克风输入音量');
   meter.max = 100;
@@ -211,13 +211,13 @@ export function makeRecorder({ target, blockMessage, onChange, stopPlayback, onS
     }
     update();
   });
-  reset.addEventListener('click', () => {
-    if (!window.confirm('丢弃这段未提交的录音并重录？')) return;
+  reset.addEventListener('click', async () => {
+    if (!await askConfirmation('重新录音？', '重新录音', '重新录音会丢弃当前未提交的录音。')) return;
     clearDraft();
     begin();
   });
-  discard.addEventListener('click', () => {
-    if (!draft || pending || !window.confirm('删除这段未提交的录音？删除后无法恢复，已保存的记录不受影响。')) return;
+  discard.addEventListener('click', async () => {
+    if (!draft || pending || !await askConfirmation('删除录音？', '删除录音', '这段未提交的录音将无法恢复。已保存的记录不受影响。')) return;
     clearDraft();
     recordingTarget = null;
     elapsed = 0;

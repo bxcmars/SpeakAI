@@ -11,6 +11,7 @@ async function request(path, options) {
 const articlePath = id => '/api/articles/' + encodeURIComponent(id);
 const attemptPath = id => '/api/attempts/' + encodeURIComponent(id);
 
+export const deleteAttempt = (id, retryIds) => save(attemptPath(id), retryIds, 'DELETE');
 export const clearHistory = ids => save('/api/learning-activity', ids, 'DELETE');
 export const getActivity = () => request('/api/learning-activity');
 export const listArticles = () => request('/api/articles');

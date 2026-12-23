@@ -1,5 +1,5 @@
 import { previewImport, saveArticle } from './api.mjs';
-import { button, el, iconButton } from './ui.mjs';
+import { button, el, iconButton, openModal } from './ui.mjs';
 
 const dialog = document.getElementById('editor');
 
@@ -13,6 +13,7 @@ export function editArticle({ article, sample, onSaved }) {
 
   const form = el('form', 'editor-form');
   const name = el('input');
+  form.noValidate = true;
   name.required = true;
   name.maxLength = 200;
   name.value = article?.title ?? sample?.title ?? '';
@@ -101,6 +102,6 @@ export function editArticle({ article, sample, onSaved }) {
   dialog.oncancel = discard;
   close.addEventListener('click', discard);
   cancel.addEventListener('click', discard);
-  dialog.showModal();
+  openModal(dialog);
   name.focus();
 }
