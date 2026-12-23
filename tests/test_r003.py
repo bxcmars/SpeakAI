@@ -31,6 +31,12 @@ class R003Tests(unittest.TestCase):
                                  [{"word": "read", "seconds": [0, .8]}])
             for args in [("abc", SAMPLE, 3), ("abc", SAMPLE + " more", 2), ("xyz", SAMPLE, 2)]:
                 self.assertIsNone(r003.passage_replay(lab, *args))
+            record = json.loads(receipt.read_bytes())
+            record["text_sha256"] = sha256(b"Read.\r\nAgain.").hexdigest()
+            receipt.write_text(json.dumps(record))
+            self.assertTrue(r003.passage_replay(lab, "abc", "Read.\nAgain.", 2))
+            self.assertIsNone(r003.passage_replay(lab, "abc", "Read. Again.", 2))
+
 
     def test_api_defaults_to_reference_and_handles_missing_resources(self):
         with TemporaryDirectory() as folder:

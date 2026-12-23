@@ -41,7 +41,9 @@ def passage_replay(lab, audio_hash, text, version, receipt=None):
     # open, never while enumerating history or rerunning the model.
     runs = lab / "passage34/runs"
     paths = [Path(receipt)] if receipt else runs.glob("*/receipt.json")
-    text_hash = sha256(text.encode()).hexdigest()
+    # Path.write_text in predict translates LF to CRLF on Windows. The
+    # reader hashes the UTF-8 bytes as written, including those line endings.
+    text_hashes = {sha256(value.encode()).hexdigest() for value in (text, text.replace("\n", "\r\n"))}
     for path in paths:
         try:
             raw = path.read_bytes()
@@ -49,7 +51,7 @@ def passage_replay(lab, audio_hash, text, version, receipt=None):
                 continue
             record = json.loads(raw)
             measurement = record["measurement"]
-            if (record["article_version"] == str(version) and record["text_sha256"] == text_hash
+            if (record["article_version"] == str(version) and record["text_sha256"] in text_hashes
                     and measurement["wave_sha256"] == audio_hash
                     and measurement["acoustic_version"] == "speakai-en-" + SHORT
                     and measurement["model"] == "speakai-en-article-R003.40"):
