@@ -1,5 +1,6 @@
 import { lastDemo } from './activity.mjs';
-import { demoUrl, getArticle, getAttempt, getDemoTrack, getRetries, listArticles, wordDemoUrl } from './api.mjs';
+import { matches, reviewNote } from './integrity.mjs';
+import { reviewIntegrity, demoUrl, getArticle, getAttempt, getDemoTrack, getRetries, listArticles, wordDemoUrl } from './api.mjs';
 import { reviewControl } from './coach.mjs';
 import { listeningRanges, retrySummary } from './practice.mjs';
 import { acousticPanel } from './acoustic.mjs';
@@ -1036,7 +1037,10 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     item.append(actions);
   }
 
+  let reviewRequest;
   function renderReport() {
+    reviewRequest?.abort();
+    evidence.ontoggle = null;
     evidence.append(clipStatus, clip);
     acoustic?.close();
     acoustic?.section.remove();
@@ -1136,6 +1140,10 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
         link('进入专项训练', routeFor('records', { view: 'practice', attempt: first.attempt_id }), 'target', 'button secondary slim'));
     }
 
+    const checkStatus = el('p', 'muted');
+    checkStatus.setAttribute('role', 'status');
+    const checks = new Map();
+    findings.append(checkStatus);
     if (!activeReport.findings?.length) findings.append(el('p', 'muted', '本次转写没有标出疑似朗读问题。'));
     else findings.append(el('p', 'muted', '漏读、替换、增读、重复均为转写提示，请回听核对，不计入发音分。'));
 
@@ -1175,12 +1183,60 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
           undefined, row, [{ url: finding.audio_url, label: '2 / 2 · 原声上下文' }], 0.75);
         row.append(slow);
       }
+      const check = el('p', 'muted');
+      checks.set(finding, check);
+      row.append(check);
+      check.hidden = Boolean(finding.user_disputed);
       reviewControl(row, report, finding, () => {
+        check.hidden = Boolean(finding.user_disputed);
         updateReviewCount();
         if (activeReport === report && root.isConnected) paintText();
       });
       findings.append(row);
     }
+
+    let pending = false;
+    evidence.ontoggle = async () => {
+      if (!evidence.open || pending) return;
+      pending = true;
+      reviewRequest = new AbortController();
+      const {signal} = reviewRequest;
+      checkStatus.textContent = '正在用 R003 复核转写，可先回听原声…';
+      try {
+        const result = await reviewIntegrity(report.attempt_id, signal);
+        if (signal.aborted) return;
+        if (result.status !== 'reviewed') {
+          checkStatus.textContent = result.status === 'busy'
+            ? '本机正在评测，请稍后重新展开复核。'
+            : 'R003 暂无可用证据，本轮仅显示转写提示。';
+          return;
+        }
+        evidence.ontoggle = null;
+        const {events, anchors} = result;
+        const used = new Set();
+        for (const [finding, note] of checks) {
+          const event = events.find(e => matches(finding, e));
+          if (event) used.add(event);
+          note.textContent = reviewNote(finding, event, anchors);
+        }
+        checkStatus.textContent = 'ASR 与 R003 已复核 · ' + anchors.length + ' 个词有声学定位，' +
+          events.length + ' 处 R003 内容提示。';
+        for (const event of events) {
+          if (used.has(event)) continue;
+          const [a,b] = event.seconds;
+          const title = 'R003 · ' + findingLabels['suspected_' + event.kind] + ' · ' +
+            [event.expected, event.heard].filter(Boolean).join(' → ');
+          const extra = event.phone === 'phones_sparse' || event.phone === 'conflicting_phones'
+            ? reviewNote(null, event, anchors) : '仅为 R003 转写对齐提示，请回听核对。';
+          findings.append(evidenceRow(title, a.toFixed(2) + '–' + b.toFixed(2) + ' 秒 · ' + extra,
+            report.audio_url + '#t=' + a + ',' + b));
+        }
+      } catch {
+        if (!signal.aborted) checkStatus.textContent = '声学复核未完成，保留原转写提示。重新展开可重试。';
+      } finally {
+        pending = false;
+      }
+    };
 
     const analysis = activeReport.pause_analysis;
     if (analysis?.pauses?.length) {
@@ -1263,7 +1319,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   left.append(recorder.panel);
   track({
     dirty: recorder.dirty, busy: recorder.busy,
-    close() { acoustic?.close(); stopPlayback(); cancelAnimationFrame(frame); recorder.close(); },
+    close() { reviewRequest?.abort(); acoustic?.close(); stopPlayback(); cancelAnimationFrame(frame); recorder.close(); },
   });
   setMode('follow');
   const saved = route.action === 'listen' && !retryTarget ? lastDemo() : null;

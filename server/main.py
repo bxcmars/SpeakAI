@@ -545,13 +545,14 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
     @api.get("/api/attempts/{attempt_id}/r003")
     @api.post("/api/attempts/{attempt_id}/r003")
     def acoustic_score(attempt_id: str, store: Store, request: Request, response: Response,
-                       official: bool = False) -> dict:
+                       official: bool = False, review: bool = False) -> dict:
         response.headers["Cache-Control"] = "no-store"
         report = get_attempt(attempt_id, store)
         version = get_article(report["article_id"], store, report["version_id"])
         try:
             return r003.assessment(local_directory.resolve(), attempts.audio_path(report["attempt_id"]).resolve(),
-                                   report, version["body"], official if request.method == "POST" else None)
+                                   report, version["body"], official if request.method == "POST" else None,
+                                   review=review and request.method == "POST")
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
             _LOGGER.warning("Local R003 assessment failed for attempt %s", report["attempt_id"])
             return {"status": "failed"}
