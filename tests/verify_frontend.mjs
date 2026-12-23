@@ -951,6 +951,15 @@ try {
     await until(() => page.evaluate(demo + '.currentTime > 0 && ' + demo + '.src.includes("/words/' + word.id + '/demo?voice=british")'
       + ' && globalThis.CSS.highlights.get("speakai-demo-word")?.values().next().value?.toString() === "class"'), 'standalone British word and highlight');
 
+    await selectDemo('示范播放速度', '1.25');
+    const fontSize = () => page.evaluate('parseFloat(getComputedStyle(document.querySelector(".reading-text")).fontSize)');
+    const beforeSize = await fontSize();
+    await page.click('.font-up');
+    assert.equal(await fontSize(), beforeSize + 2);
+    await page.click('.focus-toggle');
+    assert.ok(await page.evaluate('[".rail", ".feedback"].every(s => !document.querySelector(s).offsetWidth) && document.querySelector(".recorder").offsetWidth > 0'));
+    await page.click('.focus-toggle');
+    assert.ok(await page.evaluate('document.querySelector(".feedback").offsetWidth > 0'));
     const layouts = [];
     for (const [width, height] of [[1440, 900], [1280, 800], [768, 900], [390, 844]]) {
       await page.viewport(width, height);
@@ -988,6 +997,11 @@ try {
     await page.evaluate('location.hash = ' + JSON.stringify('#training?article=' + (await long.json()).article_id));
     await page.waitFor('.record-main:disabled');
     assert.match(await page.evaluate('document.querySelector(".recorder").textContent'), /超过 500/);
+    assert.ok(await page.has('.demo-scope[value="word"][aria-pressed="true"]'));
+    for (const [label, value] of [['示范口音', 'british'], ['示范播放速度', '1.25']]) {
+      assert.equal(await page.evaluate('document.querySelector(' + JSON.stringify('select[aria-label="' + label + '"]') + ').value'), value);
+    }
+    await page.click('.demo-scope[value="sentence"]');
     await page.evaluate('(() => { const picker = document.querySelector(\'.demo-area select[aria-label="示范句段"]\');'
       + ' picker.selectedIndex = picker.options.length - 1; picker.dispatchEvent(new Event("change")); })()');
     await page.click('.demo-row .circle-button');

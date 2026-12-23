@@ -138,7 +138,7 @@ select { text-overflow: ellipsis; }
 .mode[aria-pressed="true"] { color: var(--brand-dark); border-color: #beb3ff; background: #f7f4ff; }
 .target-bar { padding: 10px 24px; display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: #4d3fab; background: #f6f2ff; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .target-bar button { flex: 0 0 auto; }
-.reading-text { min-height: 260px; max-height: 450px; overflow: auto; padding: 26px 28px 29px; color: #191c34; font-size: clamp(18px, 1.75vw, 24px); line-height: 1.74; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin; }
+.reading-text { min-height: 260px; max-height: 450px; overflow: auto; padding: 26px 28px 29px; color: #191c34; font-size: calc(clamp(18px, 1.75vw, 24px) + var(--reader-offset, 0px)); line-height: 1.74; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin; }
 .reading-text p + p { margin-top: 16px; }
 
 .inline-word { display: inline; font: inherit; line-height: inherit; color: inherit; padding: 0; border: 0; border-radius: 4px; background: transparent; }
@@ -662,4 +662,18 @@ dialog::backdrop { background: rgb(28 26 48 / 40%); }
   .training-left .reading-text { padding-block: 10px; }
   .record-time { margin-block: 2px; font-size: 21px; }
   .training-left, .reader-heading { gap: 8px; }
+}
+
+.training-shell.reading-focus, .reading-focus .training-grid { grid-template-columns: minmax(0, 1fr); }
+.training-shell.reading-focus { grid-template-rows: minmax(0, 1fr); }
+.reading-focus > .rail, .reading-focus .feedback { display: none; }
+.reading-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; padding: 6px 14px; border-top: 1px solid var(--line); }
+.reading-toolbar .reading-tip { flex: 1 1 190px; padding: 0; border: 0; }
+.reader-tools { display: flex; gap: 3px; padding: 3px; border-radius: 11px; background: #f3f2fc; }
+.reader-tools button { border: 0; background: transparent; color: #514b79; padding: 5px 9px; min-width: 34px; min-height: 32px; font-size: 14px; font-weight: 600; border-radius: 8px; }
+.reader-tools button:hover:enabled { background: white; color: var(--brand); }
+.reader-tools .focus-toggle[aria-pressed=true] { background: var(--brand); color: white; }
+@media (max-width: 710px) {
+  .reading-focus .reading-text { min-height: 42dvh; max-height: 60dvh; }
+  .reading-toolbar .reading-tip { flex-basis: 100%; }
 }

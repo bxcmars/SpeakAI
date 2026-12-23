@@ -126,6 +126,45 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   const body = el('div', 'reading-text');
   body.lang = 'en';
 
+  function preference(key, choices, fallback) {
+    try {
+      const value = localStorage.getItem('speakai.reader.' + key);
+      if (choices.includes(value)) return value;
+    } catch { /* Private browsing can disable storage. */ }
+    return fallback;
+  }
+  function remember(key, value) {
+    try { localStorage.setItem('speakai.reader.' + key, value); } catch { /* Keep session controls usable. */ }
+  }
+  const tools = el('div', 'reader-tools');
+  const smaller = button('A−', null, 'font-down');
+  const larger = button('A+', null, 'font-up');
+  smaller.setAttribute('aria-label', '缩小正文字号');
+  larger.setAttribute('aria-label', '放大正文字号');
+  const focusToggle = button('专注模式', null, 'focus-toggle');
+  tools.append(smaller, larger, focusToggle);
+  let size = Number(preference('size', ['-2', '0', '2', '4', '6', '8'], '0'));
+  function resizeText(delta) {
+    size = Math.min(8, Math.max(-2, size + delta));
+    body.style.setProperty('--reader-offset', size + 'px');
+    smaller.disabled = size === -2;
+    larger.disabled = size === 8;
+    if (delta) remember('size', size);
+  }
+  resizeText(0);
+  smaller.onclick = () => resizeText(-2);
+  larger.onclick = () => resizeText(2);
+  function setFocusMode(enabled) {
+    layout.classList.toggle('reading-focus', enabled);
+    focusToggle.setAttribute('aria-pressed', String(enabled));
+    focusToggle.textContent = enabled ? '退出专注' : '专注模式';
+  }
+  setFocusMode(false);
+  focusToggle.onclick = () => setFocusMode(!layout.classList.contains('reading-focus'));
+  layout.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.defaultPrevented && layout.classList.contains('reading-focus')) setFocusMode(false);
+  });
+
   const demoArea = el('div', 'demo-area');
   const demoAudio = el('audio');
   demoAudio.preload = 'none';
@@ -142,7 +181,9 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   const speed = select('示范播放速度', [['0.75', '0.75×'], ['1', '1.0×'], ['1.25', '1.25×'], ['1.5', '1.5×']]);
   speed.value = '1';
   const demoPicker = el('div', 'demo-picker');
-  let scope = 'sentence';
+  const scopeOptions = ['word', 'sentence', 'paragraph', 'article'];
+  let preferredScope = preference('scope', scopeOptions, 'sentence');
+  let scope = preferredScope;
   const scopes = el('div', 'demo-scopes');
   scopes.setAttribute('role', 'group');
   scopes.setAttribute('aria-label', '示范范围');
@@ -150,6 +191,8 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     const choice = button(label, null, 'demo-scope');
     choice.value = key;
     choice.onclick = () => {
+      preferredScope = key;
+      remember('scope', key);
       if (scope === key) return;
       scope = key;
       changeDemo();
@@ -157,6 +200,10 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     scopes.append(choice);
   }
   const voiceSelect = select('示范口音', [['american', '美式英语'], ['british', '英式英语']]);
+  for (const [key, control] of [['voice', voiceSelect], ['speed', speed]]) {
+    control.value = preference(key, Array.from(control.options, option => option.value), control.value);
+    control.addEventListener('change', () => remember(key, control.value));
+  }
   const caption = el('span', 'demo-caption', '示范读音');
   caption.prepend(icon('headphones'));
   demoPicker.append(caption, scopes, voiceSelect);
@@ -209,7 +256,9 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   const reviewButtons = el('div', 'review-buttons');
   const closeReview = iconButton('关闭核听', 'close');
   review.append(reviewText, closeReview, reviewButtons);
-  reader.append(readerHeading, targetBar, body, tip, review, demoArea);
+  const toolbar = el('div', 'reading-toolbar');
+  toolbar.append(tip, tools);
+  reader.append(readerHeading, targetBar, body, toolbar, review, demoArea);
 
   const overview = panel('评测结果', 'target');
   const reports = el('div', 'report-content');
@@ -799,6 +848,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   function setTarget(segment, focus = true) {
     dismissReview();
     retryTarget = segment;
+    if (!segment) scope = preferredScope;
     if (retryChoice) retryChoice.value = segment ? retryChoiceValue(segment) : '';
     readingTokens = countReadingTokens(article.segments, retryTarget);
     changeDemo(segment ?? selectedSegment);
@@ -1070,6 +1120,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       ? '这个范围超过 500 个词或数字。请先在文章库将所需部分另存为短文。' : '',
     onChange: updateActions, stopPlayback,
     onSaved(report) {
+      setFocusMode(false);
       if (report.scope === 'article') { first = report; retries = []; }
       else retries.push(report);
       activeReport = report;
