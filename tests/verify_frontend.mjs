@@ -371,21 +371,10 @@ async function verifyShortSentenceScoring() {
       await page.evaluate('location.hash = ' + JSON.stringify('#training?attempt=' + analysis.id));
       await until(() => page.evaluate('document.querySelector(".report-content select")?.value === '
         + JSON.stringify(analysis.id)), 'selected official short-sentence report');
-      await page.waitFor('.acoustic-panel .acoustic-results p');
-      const metrics = Object.keys(analysis.result.scores?.basis ?? {});
-      assert.equal(await page.has('.acoustic-results .radar-chart, .acoustic-panel .score-grid'), false);
-      assert.ok(await page.has('.r003-correction'));
-      assert.doesNotMatch(await page.evaluate('document.querySelector(".acoustic-results").textContent'), /评分|分数|校准/);
-      if (!metrics.length) {
-        await page.click('.acoustic-details summary');
-        await page.click('.acoustic-details .finding button');
-        await until(() => page.evaluate('document.querySelector(".acoustic-panel .clip-player")?.currentTime > 0'), 'real short phone replay');
-        await page.click('.practice-cue summary');
-        await page.click('.practice-cue button');
-        await until(() => page.evaluate('Array.from(document.querySelectorAll(".acoustic-panel audio")).some(a => a.src.includes("/words/") && a.currentTime > 0)'), 'target demo');
-      }
-      await page.evaluate('document.querySelector(".acoustic-details[open]")?.removeAttribute("open"); '
-        + 'document.querySelector(".acoustic-panel").scrollIntoView({block: "center"}); true');
+      await page.waitFor('.r003-correction');
+      assert.equal(await page.has('.acoustic-details, .acoustic-panel .score-grid'), false);
+      assert.doesNotMatch(await page.evaluate('document.querySelector(".r003-correction").textContent'), /评分|分数|校准|HuBERT/);
+      await page.evaluate('document.querySelector(".acoustic-panel").scrollIntoView({block: "center"}); true');
       await page.screenshot('official-short-' + label);
     }
     return { officialFallback: fallback.utterance, fallbackReason: fallback.result.score_reason,
@@ -640,18 +629,10 @@ try {
     await until(() => page.evaluate('document.querySelector(".findings audio")?.playbackRate === 0.75 && !document.querySelector(".findings audio").paused'), 'slow demo');
     await until(() => page.evaluate('document.querySelector(".findings audio")?.src.includes("/findings/") && document.querySelector(".findings audio").currentTime > 0'), 'original context');
     assert.equal(await page.evaluate('document.querySelector(".findings audio").playbackRate'), 1);
-    await page.waitFor('.acoustic-panel > button:not(:disabled)');
-    await page.click('.acoustic-panel > button');
-    await page.waitFor('.acoustic-panel .acoustic-results > p');
+    await page.waitFor('.r003-correction');
+    assert.equal(await page.has('.acoustic-panel > button, .acoustic-details'), false);
     const pronunciation = await (await fetch(base + '/api/attempts/' + id + '/pronunciation')).json();
-    assert.equal(pronunciation.scores, null);
-    if (existsSync(join(data, 'models', 'pronunciation'))) {
-      assert.equal(pronunciation.status, 'evidence');
-      assert.ok(pronunciation.phones.length > 0);
-      await page.click('.acoustic-details summary');
-      await page.click('.acoustic-details .finding button');
-      await until(() => page.evaluate('document.querySelector(".acoustic-panel .clip-player")?.currentTime > 0'), 'phone excerpt replay');
-    }
+    assert.equal(pronunciation.status, 'not_analyzed');
     await page.evaluate('history.back(); true');
     await page.waitFor('.today-retry');
     await page.evaluate('history.forward(); true');

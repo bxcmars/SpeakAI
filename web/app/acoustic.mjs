@@ -1,7 +1,7 @@
 import { scorePanel } from './r003.mjs';
 import { analyzePronunciation, getPronunciation } from './api.mjs';
-import { phoneLesson } from './practice.mjs';
-import { button, el, panel } from './ui.mjs';
+import { phoneLesson, replayTarget } from './practice.mjs';
+import { el, panel } from './ui.mjs';
 
 const svgPart = (tag, attributes) => {
   const item = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -33,97 +33,70 @@ function abilityChart(metrics, names) {
   return graph;
 }
 
-function renderMeasurements(container, report) {
-  const measurements = [];
-  const { recognized_words: words, duration_seconds: duration, pause_analysis: pauses } = report;
-  if (Array.isArray(words) && Number.isFinite(duration) && duration > 0) {
-    const wordRate = 60 * words.length / duration;
-    if (Number.isFinite(wordRate)) measurements.push('识别词速 ' + wordRate.toFixed(1) + ' 词/分钟');
-  }
-  if (pauses?.status === 'measured' && Array.isArray(pauses.pauses)) {
-    const seconds = pauses.pauses.map(pause => pause?.duration_seconds);
-    if (seconds.every(value => Number.isFinite(value) && value >= 0)) {
-      const total = seconds.reduce((sum, value) => sum + value, 0);
-      if (Number.isFinite(total)) measurements.push('停顿总时长 ' + total.toFixed(2) + ' 秒');
+export function correctionWords(words, report, cues, phones) {
+  const groups = new Map();
+  for (const cue of cues) {
+    const interval = cue?.seconds;
+    if (!Array.isArray(interval) || interval.length !== 2 || !interval.every(Number.isFinite)
+        || interval[0] < 0 || interval[0] >= interval[1]) continue;
+    const word = replayTarget(words, report, cue);
+    if (!word) continue;
+    for (const phone of phones) {
+      if (phone.start_offset !== word.start || phone.end_offset !== word.end ||
+          phone.quality !== 'candidate' || !phone.audio_url ||
+          !(phone.start_seconds >= 0 && phone.start_seconds < phone.end_seconds &&
+            phone.start_seconds < interval[1] && interval[0] < phone.end_seconds)) continue;
+      const target = phoneLesson(phone.expected_phone);
+      const heard = phoneLesson(phone.observed_phone);
+      if (!target || !heard || target.ipa === heard.ipa) continue;
+      if (!groups.has(word)) groups.set(word, {word, cue, tips:new Map()});
+      groups.get(word).tips.set(target.ipa, target.tip);
     }
   }
-  if (measurements.length) container.append(el('p', 'muted', measurements.join(' · ')));
+  return [...groups.values()];
 }
 
-export function acousticPanel(report, playClip, {coach} = {}) {
+export function acousticPanel(report, {words = [], coach} = {}) {
   const section = panel('发音表现', 'volume');
   section.classList.add('acoustic-panel');
-  const message = el('p', 'muted', '正在读取已保存的分析…');
-  message.setAttribute('role', 'status');
-  const resultBody = el('div', 'acoustic-results');
-  const run = button('HuBERT 辅助分析音素', 'volume', 'button secondary slim');
-  run.disabled = true;
-  const lessons = el('a', 'button secondary slim', '查看音素示范与易混音');
-  lessons.href = '#phonemes';
-  const lifecycle = new AbortController();
   const correction = el('div', 'r003-correction');
   correction.setAttribute('aria-live', 'polite');
-  section.append(scorePanel(report.attempt_id, lifecycle.signal, playClip, abilityChart, correction),
-    el('h3', 'correction-title', '发音纠正'), correction, run, message, resultBody, lessons);
-  let result;
-  let shown = 12;
+  const lifecycle = new AbortController();
+  const {signal} = lifecycle;
+  let analysis;
+  const note = text => correction.replaceChildren(el('p', 'muted', text));
 
-  function draw() {
-    resultBody.replaceChildren();
-    if (!result || result.status === 'not_analyzed') {
-      message.hidden = true;
-      return;
-    }
-    message.hidden = false;
-    message.textContent = result.phones?.length ? '展开音素并回听原声。'
-      : 'HuBERT · ' + (result.message || '本轮未取得可回听的音素。');
-    renderMeasurements(resultBody, report);
-    const coverage = result.coverage;
-    if (coverage?.target_words) {
-      resultBody.append(el('p', 'muted', '有音素证据 ' + coverage.words_with_evidence + ' / ' + coverage.target_words + ' 词'));
-    }
-    if (!result.phones?.length) return;
-    const details = el('details', 'acoustic-details');
-    details.append(el('summary', '', '对照原声与示范 · 可回听的音素（' + result.phones.length + '）'));
-    for (const phone of result.phones.slice(0, shown)) {
-      const item = el('div', 'finding');
-      const target = phoneLesson(phone.expected_phone);
-      const expected = target ? ' · 目标 /' + target.ipa + '/' : phone.expected_phone ? ' · 目标编码 ' + phone.expected_phone : '';
-      item.append(el('strong', '', (phone.word ?? '') + expected));
-      const candidate = phoneLesson(phone.observed_phone);
-      const observed = candidate ? '声学候选（需核听） /' + candidate.ipa + '/ · ' : '';
-      item.append(el('p', '', observed + Number(phone.start_seconds).toFixed(2) + '–' + Number(phone.end_seconds).toFixed(2) + ' 秒'));
-      if (phone.audio_url) {
-        const replay = button('回听音素', 'play', 'button secondary slim');
-        replay.addEventListener('click', () => playClip(phone.audio_url, '回听 ' + (phone.word ?? '') + ' 的音素', phone));
-        item.append(replay);
-      }
-      coach?.(item, phone);
-      details.append(item);
-    }
-    if (shown < result.phones.length) {
-      const more = button('查看更多音素', 'chevron', 'button secondary slim');
-      more.addEventListener('click', () => { shown += 12; draw(); resultBody.querySelector('details').open = true; });
-      details.append(more);
-    }
-    resultBody.append(details);
+  async function analyze() {
+    const saved = await getPronunciation(report.attempt_id, signal);
+    if (signal.aborted || saved.status !== 'not_analyzed') return saved;
+    return analyzePronunciation(report.attempt_id, signal);
   }
 
-  async function load(active) {
-    run.disabled = true;
-    message.hidden = false;
-    if (active) message.textContent = '正在分析本机录音…';
+  async function show(cues) {
+    if (!Array.isArray(cues)) return note('本轮缺少可定位的发音证据。');
+    if (!cues.length) return note('已分析的片段中没有需要重点练习的词。');
+    if (analysis) return;
+    note('正在核对建议复听的单词…');
     try {
-      result = await (active ? analyzePronunciation : getPronunciation)(report.attempt_id, lifecycle.signal);
-      if (!lifecycle.signal.aborted) draw();
-    } catch (error) {
-      if (!lifecycle.signal.aborted) message.textContent = '发音分析暂不可用。' + error.message;
-    } finally {
-      if (!lifecycle.signal.aborted) run.disabled = false;
+      analysis = analyze();
+      const result = await analysis;
+      if (signal.aborted) return;
+      const groups = correctionWords(words, report, cues, result.phones ?? []);
+      if (!groups.length) return note('现有证据不足以给出具体的纠正建议。');
+      correction.replaceChildren();
+      for (const group of groups) {
+        const item = el('div', 'finding');
+        item.append(el('strong', '', group.word.text));
+        for (const [ipa, tip] of group.tips) item.append(el('p', '', '建议核对 /' + ipa + '/。' + tip));
+        coach?.(item, group);
+        correction.append(item);
+      }
+    } catch {
+      analysis = null;
+      if (!signal.aborted) note('本次发音分析未完成，请稍后重新打开报告。');
     }
   }
-
-  run.addEventListener('click', () => load(true));
-  load(false);
-  return { section, close: () => { lifecycle.abort(); } };
+  section.append(scorePanel(report.attempt_id, signal, abilityChart, correction, show),
+    el('h3', 'correction-title', '发音纠正'), correction);
+  return { section, close: () => lifecycle.abort() };
 }

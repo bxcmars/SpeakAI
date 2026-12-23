@@ -11,7 +11,7 @@ const messages = {
 
 export const axisNames = {accuracy:'准确度', completion:'完整度', fluency:'流利度', prosody:'韵律'};
 
-export function scorePanel(id, signal, playClip, chart, correction) {
+export function scorePanel(id, signal, chart, correction, onEvidence) {
   const box = el('div', 'r003');
   const bar = el('div', 'r003-bar');
   const toggle = el('input');
@@ -59,29 +59,13 @@ export function scorePanel(id, signal, playClip, chart, correction) {
       }
       output.append(row);
     }
-    if (correction) renderCorrection(data);
+    onEvidence?.(data.replay);
     status.textContent = data.engine + (data.coverage ? ' · 声学覆盖 ' + data.coverage.join(' / ') + ' 词' : ' · 短句') +
       (data.warnings?.length ? ' · 部分证据有限，请结合原声核对' : '') + (saved ? ' · 已计入历史成绩' : ' · 参考分不计入历史成绩');
   }
 
-  function renderCorrection(data) {
-    const cues = Array.isArray(data.replay) ? data.replay.filter(item =>
-      item?.word && Array.isArray(item.seconds) && item.seconds.length === 2 &&
-      item.seconds.every(Number.isFinite) && item.seconds[0] >= 0 && item.seconds[1] > item.seconds[0]) : [];
-    const hint = cues.length ? '建议复听以下词的原声，结合上下文核对发音。'
-      : data.replay?.length === 0 ? '在已覆盖的片段中，未发现需要重点复听的词。'
-      : '本轮缺少可定位的词级证据，可用下方音素辅助分析。';
-    correction.replaceChildren(el('p', 'muted', 'R003 · ' + hint));
-    for (const item of cues) {
-      const [a,b] = item.seconds;
-      const listen = button('复听 ' + item.word + ' · ' + a.toFixed(2) + '–' + b.toFixed(2) + ' 秒', 'play', 'button secondary slim');
-      listen.onclick = () => playClip('/api/attempts/' + encodeURIComponent(id) + '/audio#t=' + a + ',' + b, '复听 ' + item.word, item);
-      correction.append(listen);
-    }
-  }
-
   async function load(official) {
-    if (!ready) correction?.replaceChildren(el('p', 'muted', '正在读取 R003 发音证据…'));
+    if (!ready) correction?.replaceChildren(el('p', 'muted', '正在读取发音证据…'));
     toggle.disabled = true;
     run.hidden = true;
     status.textContent = official == null ? '正在读取本轮评分…' : ready ? '正在保存…' : '正在本机评测，长文需要更多时间…';
@@ -103,8 +87,8 @@ export function scorePanel(id, signal, playClip, chart, correction) {
     } finally {
       if (!ready && !waiting) correction?.replaceChildren(el('p', 'muted',
         idle
-          ? 'R003 会根据本轮声学证据标出建议复听的词。'
-          : 'R003 暂无可复听片段，可用下方音素辅助分析。'));
+          ? '点击上方按钮，分析本轮需要练习的单词。'
+          : '本轮证据不足，暂时无法定位需要练习的词。'));
       toggle.checked = saved;
       toggle.disabled = waiting;
       run.hidden = ready || waiting;

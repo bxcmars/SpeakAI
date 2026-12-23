@@ -1,7 +1,7 @@
 import { lastDemo } from './activity.mjs';
 import { demoUrl, getArticle, getAttempt, getDemoTrack, getRetries, listArticles, wordDemoUrl } from './api.mjs';
-import { addLesson, reviewControl } from './coach.mjs';
-import { listeningRanges, replayTarget, retrySummary } from './practice.mjs';
+import { reviewControl } from './coach.mjs';
+import { listeningRanges, retrySummary } from './practice.mjs';
 import { acousticPanel } from './acoustic.mjs';
 import { countReadingTokens, findRetrySegment, formatDate, readingParts, routeFor } from './model.mjs';
 import { clockText, makeRecorder } from './recorder.mjs';
@@ -920,7 +920,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   clip.addEventListener('ended', () => {
     highlightWord(null);
     const next = clipQueue.shift();
-    if (next && clip.isConnected) playClip(next.url, next.label, undefined, clip.parentElement, clipQueue, next.rate ?? 1);
+    if (next && clip.isConnected) playClip(next.url, next.label, undefined, clip.parentElement, clipQueue, next.rate ?? 1, next.target);
   });
   clip.addEventListener('pause', () => highlightWord(null));
 
@@ -1008,25 +1008,32 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     row.append(listen);
   }
 
-  function coach(item, phone) {
-    const word = demoWords.find(w => w.start === phone.start_offset && w.end === phone.end_offset);
-    if (!word || !phone.audio_url) return;
-    const tip = el('details', 'practice-cue');
-    tip.append(el('summary', '', '跟练 ' + word.text));
-    tip.append(el('p', 'muted', '先听示范，再回听原声。声学候选只供核对，不能据此判定错音。'));
-    demoAction(tip, word, '听单词示范', acoustic.section);
-    addLesson(tip, phone.expected_phone, word.text, voiceSelect, playClip,
-      article.deleted ? null : () => wordDemoUrl(article, word, voiceSelect.value), phone.audio_url);
+  function coach(item, {word, cue}) {
+    const [a, b] = cue.seconds;
+    const original = '/api/attempts/' + encodeURIComponent(activeReport.attempt_id) + '/audio#t=' + a + ',' + b;
+    const actions = el('div', 'correction-actions');
+    const demo = button('标准示范', 'volume', 'button secondary slim');
+    const hear = button('回听原声', 'play', 'button secondary slim');
+    const compare = button('示范与原声对比', 'play', 'button secondary slim');
+    const retry = button('重新跟读', 'reset', 'button primary slim practice-retry');
     const sentence = sentences.find(s => s.start <= word.start && word.end <= s.end);
-    if (sentence && !article.deleted) {
-      const jump = button('重读整句', 'reset', 'button secondary slim practice-retry');
-      jump.disabled = Boolean(recorder.busy() || recorder.dirty());
-      jump.addEventListener('click', () => {
-        if (!recorder.busy() && !recorder.dirty()) setTarget(sentence);
-      });
-      tip.append(jump);
-    }
-    item.append(tip);
+    const label = '原声 · ' + word.text;
+    const play = (url, title, queue = []) => playClip(url, title, undefined, acoustic.section, queue, 1, word);
+    demo.onclick = () => play(wordDemoUrl(article, word, voiceSelect.value), '标准示范 · ' + word.text);
+    hear.onclick = () => play(original, label);
+    compare.onclick = () => play(wordDemoUrl(article, word, voiceSelect.value), '标准示范 · ' + word.text,
+      [{url:original, label, target:word}]);
+    retry.disabled = Boolean(recorder.busy() || recorder.dirty());
+    retry.onclick = () => {
+      if (recorder.busy() || recorder.dirty()) return;
+      stopPlayback();
+      setTarget(sentence);
+      focusReplay(word);
+    };
+    if (!article.deleted) actions.append(demo, compare);
+    actions.append(hear);
+    if (!article.deleted && sentence && canRetry(sentence)) actions.append(retry);
+    item.append(actions);
   }
 
   function renderReport() {
@@ -1214,9 +1221,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       }
       findings.append(row);
     }
-    acoustic = acousticPanel(activeReport, (url, label, cue) =>
-      playClip(url, label, undefined, acoustic.section, [], 1, replayTarget(demoWords, report, cue)),
-      { coach });
+    acoustic = acousticPanel(activeReport, { words: demoWords, coach });
     aside.append(acoustic.section);
     if (!article.deleted) aside.append(practice);
     aside.append(evidence);
