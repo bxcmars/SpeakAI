@@ -1,3 +1,4 @@
+import { scorePanel } from './r003.mjs';
 import { analyzePronunciation, getPronunciadaReference, getPronunciation, requestPronunciadaReference } from './api.mjs';
 import { phoneLesson } from './practice.mjs';
 import { button, el, panel } from './ui.mjs';
@@ -208,8 +209,8 @@ export function acousticPanel(report, playClip, {singleSentence = false, coach} 
   run.disabled = true;
   const lessons = el('a', 'button secondary slim', '查看音素示范与易混音');
   lessons.href = '#phonemes';
-  section.append(reference, el('h3', 'correction-title', '发音纠正'), message, run, resultBody, lessons);
   const lifecycle = new AbortController();
+  section.append(scorePanel(report.attempt_id, lifecycle.signal, playClip), reference, el('h3', 'correction-title', '发音纠正'), message, run, resultBody, lessons);
   let referenceTimer;
   let result;
   let shown = 12;

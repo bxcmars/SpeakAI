@@ -40,6 +40,7 @@ async function showReport(t, result, attempt = {}, reference = undefined) {
     else globalThis.document = previousDocument;
   });
   t.mock.method(globalThis, 'fetch', async url => {
+    if (url.endsWith('/r003')) return Response.json({status:'idle', engine:'R003.9'});
     if (url.endsWith('/pronunciada')) return new Response(JSON.stringify(reference ?? { status: 'disabled' }));
     assert.equal(url, '/api/attempts/current/pronunciation');
     return new Response(JSON.stringify({
@@ -199,4 +200,29 @@ test('an unavailable pause measurement and a missing duration are omitted', asyn
 test('a measured recording with no internal pauses reports zero seconds', async t => {
   const report = await showReport(t, {}, { pause_analysis: { status: 'measured', pauses: [] } });
   assert.match(notes(report), /停顿总时长 0\.00 秒/);
+});
+
+test('R003 starts off, explains evidence gaps and toggles only this recording', async t => {
+  const previous = globalThis.document;
+  globalThis.document = {createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag)};
+  t.after(() => { globalThis.document = previous; });
+  const {scorePanel} = await import('../web/app/r003.mjs');
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push([url, options.method]);
+    return Response.json({status:'ready', engine:'R003.9', reference_score:88.91,
+      official_score:url.endsWith('=true') ? 88.91 : null});
+  });
+  const [bar, output] = scorePanel('a', new AbortController().signal).children;
+  const toggle = bar.children[1].children[0];
+  await setImmediate();
+  assert.equal(toggle.checked, false);
+  assert.match(bar.children[3].textContent, /缺部分独立验证和人工审查凭据/);
+  for (const on of [true, false]) {
+    toggle.checked = on;
+    await toggle.onchange();
+    assert.equal(toggle.checked, on);
+    assert.match(output.children[0].textContent, on ? /正式综合分/ : /学习参考分/);
+    assert.deepEqual(calls.at(-1), ['/api/attempts/a/r003?official=' + on, 'POST']);
+  }
 });
