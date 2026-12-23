@@ -7,7 +7,6 @@ import logging
 import subprocess
 import os
 from pathlib import Path, PureWindowsPath
-from threading import Lock
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
@@ -24,9 +23,6 @@ from .demo import DEFAULT_DEMO_VOICE, DemoUnavailable, DemoVoice, continuous_wav
 from .imports import MAX_IMPORT_BYTES, ArticleImportError, preview_document
 from .progress import progress_series, recommended_practice
 from .pronunciation_calibration import ARTICLE_SCORE_SCOPE, SHORT_SENTENCE_SCOPE
-from .pronunciada_product import public_assessment
-from .pronunciada_provider import MODEL
-from .pronunciada_shadow import ShadowQueue
 from . import r003
 from .reading import ReadingAttempts, SentenceRetry, demo_word_timings, retry_comparison
 from .speech import SpeechProviders, configured_providers
@@ -155,29 +151,11 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         return _pronunciation_analyzer().review_anchors(path, candidates)
 
     attempts = ReadingAttempts(local_directory, providers.asr, providers.pauses, review_anchors)
-    reference_enabled = os.environ.get("SPEAKAI_PRONUNCIADA_REFERENCE") == "1"
-    shadow_enabled = reference_enabled or os.environ.get("SPEAKAI_PRONUNCIADA_SHADOW") == "1"
-    manual_reference = not shadow_enabled and "SPEAKAI_PRONUNCIADA_REFERENCE" not in os.environ
-    reference_lock = Lock()
-    shadow_cache = Path(os.environ.get("SPEAKAI_PRONUNCIADA_CACHE", local_directory / "models" / "pronunciada"))
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         application.state.articles = ArticleStore(database_path)
-        shadow = ShadowQueue(local_directory, shadow_cache) if shadow_enabled else None
-        application.state.shadow = shadow
-        queue = ShadowQueue(local_directory, shadow_cache, manual=True) if manual_reference else shadow
-        application.state.learning = queue
-        try:
-            if queue is not None:
-                try:
-                    await run_in_threadpool(queue.resume, application.state.articles, attempts)
-                except Exception:
-                    _LOGGER.exception("Could not resume queued shadow work")
-            yield
-        finally:
-            if queue is not None:
-                await run_in_threadpool(queue.close)
+        yield
 
     api = FastAPI(title="SpeakAI", lifespan=lifespan, docs_url=None, redoc_url=None)
     web_directory = Path(__file__).resolve().parents[1] / "web"
@@ -499,12 +477,6 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         finally:
             if token:
                 active_readings.pop(token, None)
-        shadow = api.state.shadow
-        if shadow is not None and report["scope"] != "selection":
-            try:
-                await run_in_threadpool(shadow.submit, attempts.audio_path(report["attempt_id"]), version["body"], report)
-            except Exception:
-                _LOGGER.exception("Could not queue shadow evaluation for attempt %s", report["attempt_id"])
         return report
 
     @api.post("/api/attempts", status_code=201)
@@ -583,49 +555,6 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
             _LOGGER.warning("Local R003 assessment failed for attempt %s", report["attempt_id"])
             return {"status": "failed"}
-
-    @api.get("/api/attempts/{attempt_id}/pronunciada")
-    @api.post("/api/attempts/{attempt_id}/pronunciada")
-    def pronunciada_reference(attempt_id: str, store: Store, request: Request, response: Response) -> dict:
-        response.headers["Cache-Control"] = "no-store"
-        if not (manual_reference or reference_enabled):
-            return {"status": "disabled"}
-        report = get_attempt(attempt_id, store)
-        version = get_article(report["article_id"], store, report["version_id"])
-        if report["scope"] == "selection":
-            return {"status": "disabled"}
-        queue = api.state.learning
-        path = queue.directory / f"{report['attempt_id']}.json"
-        with reference_lock:
-            try:
-                receipt = json.loads(path.read_text(encoding="utf-8"))
-            except FileNotFoundError:
-                receipt = None
-            except (OSError, ValueError):
-                _LOGGER.warning("Invalid Pronunciada receipt for attempt %s", attempt_id)
-                receipt = {}
-            result = public_assessment(report, version["body"], receipt)
-            if manual_reference and result.get("reason") in ("no_receipt", "analysis_unavailable"):
-                if request.method == "GET":
-                    if receipt and isinstance(receipt.get("scoring"), dict):
-                        codes = receipt["scoring"].get("issues")
-                        if codes in (["unsupported_version"], ["weight_hash_mismatch"], ["ModuleNotFoundError"]):
-                            result["reason"] = "invalid_cache"
-                        elif codes in (["queue_full"], ["worker_timeout"]):
-                            result["reason"] = codes[0]
-                    return result | {"can_request": True}
-                if not (shadow_cache / "models" / MODEL / "model.fp16.onnx").is_file():
-                    return result | {"reason": "missing_cache", "can_request": True}
-                audio = attempts.audio_path(report["attempt_id"])
-                if not audio.is_file():
-                    return result | {"reason": "missing_recording"}
-                try:
-                    queue.submit(audio, version["body"], report)
-                except (OSError, RuntimeError):
-                    _LOGGER.exception("Could not queue practice request")
-                    return result | {"reason": "analysis_unavailable", "can_request": True}
-                return {"status": "pending"}
-            return result
 
     def _current_pronunciation(report: dict, result: dict) -> dict:
         scope = SHORT_SENTENCE_SCOPE if report.get("scope") == "sentence" else ARTICLE_SCORE_SCOPE

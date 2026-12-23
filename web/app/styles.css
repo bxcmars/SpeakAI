@@ -254,9 +254,6 @@ select { text-overflow: ellipsis; }
 .pause-details .finding, .acoustic-details .finding { margin-top: 7px; }
 .acoustic-details > .button { margin-top: 8px; }
 .acoustic-results:empty { display: none; }
-.pronunciada-reference { display: grid; gap: 7px; }
-.pronunciada-reference:empty { display: none; }
-.reference-score-grid { margin: 0; }
 .score-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); gap: 7px; margin: 0; }
 .score-cell { padding: 8px 10px; border-radius: 9px; background: #f6f4ff; }
 .score-cell dt { color: var(--muted); font-size: 13px; }
@@ -624,10 +621,6 @@ dialog::backdrop { background: rgb(28 26 48 / 40%); }
 .phone-example p, .review-note { font-size: 14px; color: var(--muted); }
 .phone-example p { margin-top: 6px; }
 .finding .dispute[aria-pressed="true"] { background: var(--brand-soft); color: var(--brand-dark); }
-.pronunciada-reference:not(:empty) { border: 1px solid #dcd6ff; border-radius: 12px; padding: 12px; background: #fbfaff; }
-.reference-caption { color: var(--brand-dark); font-size: 14px; font-weight: 650; }
-.reference-score-grid .score-cell { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
-.reference-score-grid dd { font-size: 21px; font-variant-numeric: tabular-nums; }
 
 /* Keep the reading controls in view while reviewing a long assessment. */
 @media (min-width: 711px) {

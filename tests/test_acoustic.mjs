@@ -28,7 +28,7 @@ class Element extends EventTarget {
 
 const basis = { source: 'independent_human_ratings' };
 
-async function showReport(t, result, attempt = {}, reference = undefined) {
+async function showReport(t, result, attempt = {}) {
   const previousDocument = globalThis.document;
   globalThis.document = {
     createElement: tag => new Element(tag),
@@ -41,7 +41,6 @@ async function showReport(t, result, attempt = {}, reference = undefined) {
   });
   t.mock.method(globalThis, 'fetch', async url => {
     if (url.endsWith('/r003')) return Response.json(attempt.r003 || {status:'idle', engine:'R003.9'});
-    if (url.endsWith('/pronunciada')) return new Response(JSON.stringify(reference ?? { status: 'disabled' }));
     assert.equal(url, '/api/attempts/current/pronunciation');
     return new Response(JSON.stringify({
       status: 'evidence', phones: [], scores: null, score_status: 'unavailable', ...result,
@@ -49,9 +48,12 @@ async function showReport(t, result, attempt = {}, reference = undefined) {
   });
   const panel = acousticPanel({ attempt_id: 'current', scope: 'sentence', ...attempt }, () => {});
   t.after(panel.close);
+  assert.ok(panel.section.children.some(c => c.className === 'r003'));
+  assert.ok(!panel.section.children.some(c => c.className === 'pronunciada-reference'));
+  assert.ok(!globalThis.fetch.mock.calls.some(c => c.arguments[0].includes('/pronunciada')));
   await setImmediate();
   if (attempt.r003) return panel.section.children.find(child => child.className === 'r003').children[1];
-  return panel.section.children.find(child => child.className === (reference ? 'pronunciada-reference' : 'acoustic-results'));
+  return panel.section.children.find(child => child.className === 'acoustic-results');
 }
 
 const chart = report => report.children.find(child => child.classList.has('radar-chart'));
@@ -60,32 +62,7 @@ const scoreLabels = report => report.children.find(child => child.tagName === 'd
   .map(cell => cell.children.map(node => node.textContent));
 const notes = report => report.children.filter(node => node.tagName === 'p').map(node => node.textContent).join(' ');
 
-test('reference scores identify their scope and never create a formal radar', async t => {
-  const reference = await showReport(t, {}, {scope: 'article'}, {status: 'ready', scope: 'article', method: 'covered_article_words_native_v2',
-    coverage: {covered_words: 35, target_words: 50},
-    dimensions: {pronunciation_accuracy: {tier: 'reference', score: 81}, overall: {tier: 'unavailable'}}});
-  assert.match(notes(reference), /学习参考/);
-  assert.match(notes(reference), /覆盖 70.0%/);
-  assert.match(notes(reference), /35\s*\/\s*50/);
-  assert.deepEqual(scoreLabels(reference), [['已覆盖片段的发音准确度', '81.0 / 100']]);
-  assert.equal(Boolean(chart(reference)), false);
-});
-
-test('a withheld Pronunciada result shows a grounded reason without numerical scores', async t => {
-  const reference = await showReport(t, {}, {}, {status: 'unavailable', scope: 'short_sentence', reason: 'reference_mismatch', dimensions: {}});
-  assert.match(notes(reference), /原文/);
-  assert.equal(scoreLabels(reference), undefined);
-});
-
-test('missing scope, method, coverage or formal basis cannot surface a score', async t => {
-  for (const metadata of [{}, {scope: 'article', method: 'covered_article_words_native_v2'},
-    {scope: 'article', method: 'covered_article_words_native_v2', coverage: {covered_words: 34, target_words: 50}},
-    {scope: 'short_sentence', method: 'short_accuracy_affine_v1'},
-    {scope: 'short_sentence', method: 'covered_article_words_native_v2'}]) {
-    const reference = await showReport(t, {}, {scope: 'article'}, {status: 'ready', ...metadata,
-      dimensions: {pronunciation_accuracy: {tier: 'reference', score: 80}}});
-    assert.equal(scoreLabels(reference), undefined);
-  }
+test('reports keep the R003 panel and phoneme evidence without a second scoring service', async t => {
   const formal = await showReport(t, {score_status: 'validated', score_scope: 'article',
     scores: {scope: 'article', calibration_id: 'article', overall: 89, basis: {overall: basis}}});
   assert.equal(scoreLabels(formal), undefined);

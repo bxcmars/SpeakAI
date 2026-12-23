@@ -1178,7 +1178,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       findings.append(row);
     }
     acoustic = acousticPanel(activeReport, (url, label) => playClip(url, label, undefined, acoustic.section),
-      { singleSentence: sentences.length === 1, coach });
+      { coach });
     aside.append(acoustic.section);
     if (!article.deleted) aside.append(practice);
     aside.append(evidence);
