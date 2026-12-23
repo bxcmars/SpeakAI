@@ -141,8 +141,8 @@ select { text-overflow: ellipsis; }
 .reading-text p + p { margin-top: 16px; }
 
 .inline-word { display: inline; font: inherit; line-height: inherit; color: inherit; padding: 0; border: 0; border-radius: 4px; background: transparent; }
-.reading-text .sentence-active { text-decoration: underline solid var(--brand) 2px; text-underline-offset: .23em; text-decoration-skip-ink: none; }
-.inline-word:hover { color: #5040ce; background: #f2efff; }
+.reading-text .sentence-active { text-decoration: underline solid var(--brand) 2px; text-underline-offset: .16em; text-decoration-skip-ink: none; }
+.inline-word:not(.sentence-active):hover { color: #5040ce; background: #f2efff; }
 .reading-text .inline-word[aria-current="true"],
 .reading-text ::highlight(speakai-demo-word) { color: #4224ae; background-color: #ded7ff; }
 .demo-area > .inline-message:not(:empty) {
