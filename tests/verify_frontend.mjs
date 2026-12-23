@@ -1049,6 +1049,30 @@ try {
     assert.equal(completeRetry.sentence_text, completeSentence.text);
     assert.deepEqual([completeRetry.start_offset, completeRetry.end_offset], [completeSentence.start, completeSentence.end]);
     assert.equal(completeRetry.retry_segment_id, undefined);
+    await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 640, mobile: true, deviceScaleFactor: 2 });
+    await page.evaluate('window.Highlight = undefined; location.hash = "#library"');
+    await page.waitFor('.article-card');
+    await page.evaluate('location.hash = ' + JSON.stringify('#training?article=' + continuous.article_id));
+    await page.waitFor('.demo-row');
+    const point = await page.evaluate(`(() => {
+      const button = document.querySelector('.demo-row .circle-button');
+      button.scrollIntoView({ block: 'nearest' });
+      const rect = button.getBoundingClientRect();
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    })()`);
+    await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+    await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await until(() => page.evaluate(`(() => {
+      const word = document.querySelector('.reading-text .sentence-active.demo-current');
+      if (!word) return false;
+      const rect = word.getBoundingClientRect();
+      return rect.top >= document.querySelector('.top').getBoundingClientRect().bottom &&
+        rect.bottom <= innerHeight && getComputedStyle(word).backgroundColor === 'rgb(222, 215, 255)';
+    })()`), 'visible word highlight on mobile without CSS Highlight');
+    await page.waitFor('.demo-row');
+    await until(() => page.evaluate('document.querySelector(".demo-area audio").ended'), 'mobile playback ended');
+    assert.equal(await page.has('.demo-current'), false);
     return { layouts, completeRetryId };
   });
   const official = shortManifest ? await verifyShortSentenceScoring() : {};

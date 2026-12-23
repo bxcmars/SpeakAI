@@ -26,6 +26,12 @@ function setMenu(open) {
   menu.setAttribute('aria-expanded', String(open));
   primary.classList.toggle('open', open);
 }
+document.addEventListener('pointerdown', event => {
+  if (primary.classList.contains('open') && !primary.contains(event.target) && !menu.contains(event.target)) setMenu(false);
+});
+primary.addEventListener('click', event => {
+  if (event.target.closest('a')) setMenu(false);
+});
 menu.addEventListener('click', () => setMenu(menu.getAttribute('aria-expanded') !== 'true'));
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && menu.getAttribute('aria-expanded') === 'true') {

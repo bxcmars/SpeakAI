@@ -83,7 +83,9 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   let currentWords = [];
   let textRanges = [];
   let highlightedSegment;
-  const demoHighlights = typeof globalThis.Highlight === 'function' ? globalThis.CSS?.highlights : undefined;
+  const touchReader = matchMedia('(pointer: coarse)');
+  const demoHighlights = !touchReader.matches && typeof globalThis.Highlight === 'function'
+    ? globalThis.CSS?.highlights : undefined;
   const demoHighlightKey = 'speakai-demo-word';
   let demoTrack;
   let demoRequest;
@@ -525,7 +527,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
 
   function mapDemoWords() {
     demoWordRanges = [];
-    if (!demoHighlights || !demoTrack?.words.length) return;
+    if (!demoTrack?.words.length) return;
     let row = 0;
     for (const word of demoTrack.words) {
       const start = demoTrack.segment.start + word.start_offset;
@@ -546,24 +548,57 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
           !/[a-z]/i.test(demoTrack.segment.text.slice(previous.word.end_offset, word.start_offset))) {
         previous.until = word.start_seconds;
       }
-      demoWordRanges.push({ word, range, until: word.end_seconds });
+      demoWordRanges.push({ word, range, until: word.end_seconds, start, end, row, tail });
     }
+  }
+
+  // Keep the word visible even when the browser cannot paint CSS custom highlights.
+  let clearWordPaint;
+  function paintDemoWord(active) {
+    clearWordPaint?.();
+    clearWordPaint = null;
+    demoHighlights?.delete(demoHighlightKey);
+    if (!active) return;
+    const { row, tail, start, end, range } = active;
+    if (demoHighlights) demoHighlights.set(demoHighlightKey, new Highlight(range));
+    const first = textRanges[row];
+    if (row === tail && first.start === start && first.end === end) {
+      first.node.classList.add('demo-current');
+      clearWordPaint = () => first.node.classList.remove('demo-current');
+      return first.node;
+    }
+    if (demoHighlights) return range;
+    // A report can contain a whole unmatched phrase in one span. Mark only its timed slice.
+    const marks = [];
+    for (const part of textRanges.slice(row, tail + 1)) {
+      const from = Math.max(start, part.start);
+      const to = Math.min(end, part.end);
+      const mark = el('span', 'demo-current', characters.slice(from, to).join(''));
+      part.node.replaceChildren(characters.slice(part.start, from).join(''), mark, characters.slice(to, part.end).join(''));
+      marks.push(mark);
+    }
+    clearWordPaint = () => {
+      for (const mark of marks) {
+        const parent = mark.parentNode;
+        if (parent) parent.textContent = parent.textContent;
+      }
+    };
+    return marks[0];
   }
 
   function syncDemoWord() {
     cancelAnimationFrame(demoFrame);
-    if (!demoHighlights) return;
     const time = demoAudio.currentTime;
     const active = demoFocused && !demoAudio.ended &&
       demoWordRanges.find(({ word, until }) => word.start_seconds <= time && time < until);
     if (active !== demoWord) {
-      if (active) {
-        demoHighlights.set(demoHighlightKey, new Highlight(active.range));
+      const painted = paintDemoWord(active);
+      if (painted) {
         const visible = body.getBoundingClientRect();
-        const wordBounds = active.range.getBoundingClientRect();
+        const wordBounds = painted.getBoundingClientRect();
         if (wordBounds.top < visible.top) body.scrollTop += wordBounds.top - visible.top - 12;
         else if (wordBounds.bottom > visible.bottom) body.scrollTop += wordBounds.bottom - visible.bottom + 12;
-      } else demoHighlights.delete(demoHighlightKey);
+      }
       demoWord = active;
     }
     if (demoFocused && !demoAudio.paused && !demoAudio.ended) demoFrame = requestAnimationFrame(syncDemoWord);
@@ -576,7 +611,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       const pending = new AbortController();
       const { signal } = pending;
       const source = getDemoTrack(article, segment, { signal, timings: false, voice }).catch(() => null);
-      const timings = demoHighlights && source.then(result => result && !signal.aborted
+      const timings = source.then(result => result && !signal.aborted
         ? getDemoTrack(article, segment, { signal, voice }).catch(() => null) : null);
       upcoming.set(segment, { pending, source, timings });
     }
@@ -618,11 +653,6 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     updateActions();
     try {
       const isWord = segment.kind === 'word';
-      if (!demoHighlights) {
-        clearDemoFocus();
-        setDemoHint('浏览器不支持逐词高亮，请使用新版 Edge。');
-        return;
-      }
       prefetchDemo(1);
       const aligned = isWord ? null : await (preloaded?.timings ??
         getDemoTrack(article, segment, { signal, voice }).catch(() => null));
@@ -667,6 +697,11 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     setDemoHint('正在准备逐词高亮…', true);
     const track = demoTrack?.segment === segment ? demoTrack : await prepareDemo(segment, preloaded);
     if (!track || !demoPlaying) return;
+    if (!preloaded && (touchReader.matches || innerWidth <= 710)) {
+      const top = document.querySelector('.top')?.getBoundingClientRect().bottom ?? 0;
+      const rect = body.getBoundingClientRect();
+      if (rect.top < top || rect.bottom > innerHeight) window.scrollBy(0, rect.top - top - 6);
+    }
     demoFocused = true;
     demoAudio.playbackRate = Number(speed.value);
     try {
