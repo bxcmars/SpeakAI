@@ -1,3 +1,4 @@
+import { axisNames } from './r003.mjs';
 import { getInsights, saveTask } from './api.mjs';
 import { formatDate, localDay, routeFor } from './model.mjs';
 import { button, el, link, panel, select } from './ui.mjs';
@@ -26,7 +27,7 @@ function trend(points, name, key) {
   svg.setAttribute('role', 'img');
   svg.setAttribute('aria-label', name + '变化图，具体数据见下方');
   svg.classList.add('insight-chart');
-  const ceiling = scoreMetrics.has(key) ? 100 : Math.max(1, ...points.map(point => point[key]));
+  const ceiling = Object.hasOwn(axisNames, key) || scoreMetrics.has(key) ? 100 : Math.max(1, ...points.map(point => point[key]));
   const first = Date.parse(points[0].created_at);
   const last = Date.parse(points.at(-1).created_at);
   const xOf = (point, index) => 35 + (last === first ? index / (points.length - 1)
@@ -67,12 +68,13 @@ export function insightsPanel(articles, history, dateRange, initial, onSelection
   const version = select('能力变化文章版本', []);
   const metric = select('能力变化指标', metrics);
   const queue = el('section', 'recommendation-list');
+  const formal = el('div', 'insight-history');
   const historyView = el('div', 'insight-history');
   const reading = select('选择首读记录', []);
   const filter = select('筛选专项任务', [['all', '全部任务'], ['focus', '重点练习'], ...Object.entries(names)]);
   let shown = 6;
   chooser.append(article, version, reading);
-  result.append(chooser, queue, historyView);
+  result.append(chooser, formal, queue, historyView);
   let latest;
   let request;
   const cutoff = new Date();
@@ -98,6 +100,52 @@ export function insightsPanel(articles, history, dateRange, initial, onSelection
     reading.replaceChildren(...select('', choices.length ? choices : [['', '本版暂无首读']]).children);
     reading.disabled = !rows.length;
     reading.value = rows.find(row => row.attempt_id === preferred)?.attempt_id ?? rows[0]?.attempt_id ?? '';
+  }
+
+  function formalHistory() {
+    formal.replaceChildren(el('h3', '', '历史成绩 · R003'));
+    const groups = new Map();
+    for (const item of latest.r003_history || []) {
+      const date = new Date(item.created_at);
+      if (!Number.isFinite(date.getTime()) || (dateRange !== 'all' && localDay(date) < localDay(cutoff))) continue;
+      const key = JSON.stringify([item.version_id, item.scope, item.range, item.engine, item.rubric]);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(item);
+    }
+    if (!groups.size) {
+      formal.append(el('p', 'muted', '当前范围暂无正式成绩。在朗读报告中开启正式评分后，本轮会计入统计。'));
+      return;
+    }
+    const choose = select('正式成绩范围', Array.from(groups.values(), ([item], i) => [String(i),
+      item.engine + ' · ' + (item.scope === 'article' ? '全文' : '重读 · 原文第 ' + (item.range[0]+1) + '–' + item.range[1] + ' 字符')]));
+    const axis = select('正式成绩指标', []);
+    const view = el('div', 'r003-output');
+    const names = {overall:'正式综合分', ...axisNames};
+    const current = () => Array.from(groups.values())[Number(choose.value)];
+    function draw() {
+      const key = axis.value;
+      const points = current().filter(p => Number.isFinite(p[key])).sort((a,b) => Date.parse(a.created_at)-Date.parse(b.created_at));
+      const values = points.map(p => p[key]);
+      const mean = values.reduce((a,b) => a+b,0) / values.length;
+      view.replaceChildren(el('strong', '', values.length + ' 次 · 均分 ' + mean.toFixed(2) +
+        ' · 最高 ' + Math.max(...values).toFixed(2) + ' · 最近 ' + values.at(-1).toFixed(2)));
+      if (points.length > 1) view.append(trend(points, names[key], key));
+      else view.append(el('p', 'muted', '同一范围再完成一次正式评分即可查看趋势。'));
+      const entries = el('details', 'trend-details');
+      entries.append(el('summary', '', '查看每次成绩'));
+      for (const p of points.slice().reverse()) entries.append(el('p', '', formatDate(p.created_at) + ' · ' + p[key].toFixed(2)));
+      view.append(entries);
+    }
+    function changeGroup() {
+      const options = Object.entries(names).filter(([k]) => current().some(p => Number.isFinite(p[k])));
+      axis.replaceChildren(...select('', options).children);
+      axis.selectedIndex = 0;
+      draw();
+    }
+    choose.onchange = changeGroup;
+    axis.onchange = draw;
+    formal.append(choose, axis, view);
+    changeGroup();
   }
 
   function updateHistory() {
@@ -220,6 +268,7 @@ export function insightsPanel(articles, history, dateRange, initial, onSelection
     const selected = articles.find(item => String(item.article_id) === article.value);
     queue.querySelector('audio')?.pause();
     queue.replaceChildren(el('p', 'muted', '正在读取该版本的练习…'));
+    formal.replaceChildren();
     historyView.replaceChildren();
     try {
       const info = await getInsights(article.value, version.value, controller.signal, reading.value);
@@ -236,6 +285,7 @@ export function insightsPanel(articles, history, dateRange, initial, onSelection
       }
       if (controller.signal.aborted || !result.isConnected) return;
       latest = info;
+      formalHistory();
       practiceQueue(selected);
       updateHistory();
     } catch (error) {

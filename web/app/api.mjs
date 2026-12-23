@@ -140,3 +140,5 @@ export const saveTask = (task, field, selected, legacy = false) => save(
 
 export const markMisrecognition = (attempt, id, selected) =>
   save(attemptPath(attempt) + '/findings/' + id + '/misrecognition', { selected });
+export const r003Score = (id, official, signal) => request(attemptPath(id) + '/r003' +
+  (official == null ? '' : '?official=' + official), {method: official == null ? 'GET' : 'POST', signal});

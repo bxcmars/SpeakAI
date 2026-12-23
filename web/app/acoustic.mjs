@@ -1,3 +1,4 @@
+import { scorePanel } from './r003.mjs';
 import { analyzePronunciation, getPronunciadaReference, getPronunciation, requestPronunciadaReference } from './api.mjs';
 import { phoneLesson } from './practice.mjs';
 import { button, el, panel } from './ui.mjs';
@@ -43,7 +44,7 @@ const svgPart = (tag, attributes) => {
   return item;
 };
 
-function abilityChart(metrics) {
+function abilityChart(metrics, names = labels) {
   const graph = svgPart('svg', { viewBox: '0 0 320 230', role: 'img', 'aria-label': '本次录音的发音分数雷达图，具体分值见下方' });
   graph.classList.add('radar-chart');
   const coordinates = (index, level) => {
@@ -60,7 +61,7 @@ function abilityChart(metrics) {
     graph.append(svgPart('line', { x1: 160, y1: 112, x2: x, y2: y, class: 'graph-grid' }));
     const [tx, ty] = coordinates(index, 1.24);
     const text = svgPart('text', { x: tx, y: ty + 5, 'text-anchor': 'middle' });
-    text.textContent = labels[key];
+    text.textContent = names[key];
     graph.append(text);
   });
   graph.append(polygon(metrics.map(([, value]) => value / 100), 'radar-data'));
@@ -208,8 +209,8 @@ export function acousticPanel(report, playClip, {singleSentence = false, coach} 
   run.disabled = true;
   const lessons = el('a', 'button secondary slim', '查看音素示范与易混音');
   lessons.href = '#phonemes';
-  section.append(reference, el('h3', 'correction-title', '发音纠正'), message, run, resultBody, lessons);
   const lifecycle = new AbortController();
+  section.append(scorePanel(report.attempt_id, lifecycle.signal, playClip, abilityChart), reference, el('h3', 'correction-title', '发音纠正'), message, run, resultBody, lessons);
   let referenceTimer;
   let result;
   let shown = 12;

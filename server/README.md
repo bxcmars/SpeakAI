@@ -305,3 +305,11 @@ python -B tests/verify_pause_feedback.py $shell $edge
 对比使用已保存的报告。疑似漏读按原版字符位置配对，所以同一个词在文中出现几次时，提示仍对应各自的位置。词数、词速和疑似漏读基于转写，适合结合原声核对。
 
 本机接口为 `GET /api/articles/{article_id}/history/compare?baseline_id=<基准首读ID>&candidate_id=<对照首读ID>`。返回结果的 `comparable` 表示可比性。可复跑上面的 Windows 浏览器验收，检查同版本的并排指标、两段录音以及跨版本提示。
+
+## R003 本机声学评分
+
+在朗读报告的「发音表现」中点「获取学习参考分」。单句 3～10 词使用 R003.9，其他范围交给 R003.44 评估。短句最长 15 秒。模型拒评时不出分。正式评分开关只影响当前录音，开启后以同一参考值保存本轮正式综合分，关闭后清除正式分。悬停、聚焦或点按 i 查看限制。用户选择不代表模型已通过独立验证。整篇误差未知。开启后在学习记录显示本轮分数，专项训练中按文章版本、范围、模型与评分体系统计。至少三个有效维度才绘制雷达。短句仅有综合分。参见[研究源码与部署](../experiments/acoustic-research/README.md)。
+
+运行依赖本机 local/cache/E032/venv/Scripts/python.exe、local/acoustic-research/R003/runtime9/coach.py、passage44.py 和相应冻结资源。命令行使用这套解释器分别运行 coach.py --verify 和 passage44.py verify 检查环境。模型、录音和回执无需上传。应用在 reading.wav 旁存 r003.json，按录音、原文版本、范围和评分口径复用。整篇研究程序还会在 R003/passage34 下保存独立的本机研究回执，清除应用记录不会清理研究目录。
+
+基线 12a8a6ef9c6cdb1e8f33875b4b94f904f44aa9e9。Windows 本机 GPU 环境，node --test tests/test*.mjs 通过 30 项，SpeakAI Python -B -m unittest discover -s tests 分别加 -p test_*api.py 和 -p test_r003.py 通过 27 和 2 项。隔离数据库用测试转写器和真实评分器上传 SpeechOcean762 000030012（88.91，直接调用约 43 秒）及 natural/210.wav（88.01，69/69 词，约 28 秒）。POST /api/attempts/{id}/r003?official=false、true，GET 复读，再 POST false，确认参考分保持、正式分随开关保存和清除。待复核本人录音、安卓真机新开关及同学电脑部署。

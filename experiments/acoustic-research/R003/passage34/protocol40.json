@@ -1,0 +1,63 @@
+{
+ "assessment": "engineering_regression_previously_exposed",
+ "source": "996a4f7afdd53a37530566a83d4a23c5bc7f4afb5593d06cf0599585252323ed",
+ "model": "speakai-en-article-R003.40",
+ "program": {
+  "passage.py": "0e5b1ba404c7c901f39375c90d229a1331e83afa100c4a6b7f40c48e1d45d04d",
+  "passage_records.py": "1a59e2cce1a789f5f477b5173e7fb6e9d35887f34e8629c51f6c76a3c2233d92",
+  "final40.py": "a631e81d9884cf665e81c9994ae8b7cff9ef1c4db35f72634ee6cd89ecb4c7bc",
+  "stability35.py": "a2fa0854ad747bd55c7f9bdbcd232e70d39945572e7d8c1625fe127aef041bd2"
+ },
+ "version": "8c060b3131f24a42c1f1eae234d9abeb62a3ee435fa79b32a4a035d47df6538c",
+ "reported_scope": [
+  "local_acoustic_evidence",
+  "prosody",
+  "tempo",
+  "pauses",
+  "coverage",
+  "content_replay"
+ ],
+ "no_article_grades": true,
+ "contrast_recovery_separate": true,
+ "stability": {
+  "identity": 0.01,
+  "queue": 0.1,
+  "device": 0.5,
+  "within_device_replay_endpoints": 0.02,
+  "cross_device_replay_endpoints": 0.04,
+  "same_input_passes": 5
+ },
+ "config": {
+  "source": "both",
+  "mode": "full",
+  "device": "cuda",
+  "group": "holdout",
+  "versions": {
+   "article_detail34.py": "e755b906089299d6dd5d74351a4074701fbd3ba9b8e2d44e7204820dd8e0af95",
+   "article_engine34.py": "e437835605ba290820bc9897c13fd5c06c0772f8bfd2b0e56be077cccabdb2a2",
+   "article_phonetic34.py": "f2c6dfa69041df9cfd3656a4726f01dae874c984b291606dd5bf234848622c76",
+   "article_restart34.py": "2d4b53611eb1854628426078668dcb946b1fe53e28e5cd899bc72ef68f78fb98",
+   "article_signal34.py": "86664dba97068088cddbf3fe562452c053c4a7525364e5557e7ad2f5fbadc5d8",
+   "article_text34.py": "4e2e674725c8d2ea0bebbf90612aab52d71876089bd19aece14060c7a605f073",
+   "contextual36.py": "d4abb495c69e58cce625bacd1bd24a018d971325ce6cf00372a727f46d75b3ce",
+   "reading36.py": "1b536c23fd8f45011202c5a749ffff531c5747597101e0acb52ed7c0e7caf6aa",
+   "reading37.py": "5aefb5a79213b41cc079a4ce43f7298b97b9be8e85223fc9a43debd7a49940a5",
+   "phones37.py": "e481c79282a3231a32477992a301e5aca16158294b28fa57960a411d1ab1aecc",
+   "whole37.py": "3e92cb303c8cda3171b6741c70318e4d28e3633a412ea9be20a9158074a5c05d",
+   "pauses35.py": "eee805307e5fd9878d6a90fb2e883cda6aa174fc5ff4d3c9b33535f75baec555",
+   "reading38.py": "3c972b1ab98e4b2e993602dd7e2a10db7cac651851f7e9fda19176f5aa727d3d",
+   "speechpauses38.py": "2f2e028c42f882ea449b7aa5580cd28aa511efa3ad7bc45964d0482544fed4f4",
+   "reading39.py": "44c18e36011cda99471536ed1379a1a302c5a27f040fe6275c369135ce77b3a0",
+   "line39.py": "8e06768ab48fae229665b3ec83a291c4cd7a9b8b4a8b62351ef43c495c60e9d2",
+   "recovery39.py": "33c39cbc28097a2424cf832f21057d2cce572cf141b53f9dd7e1171e40c1ac27",
+   "reading40.py": "7cb10a288d5c1b8ee229b59082a83a11104c1b0fdae039819cf13c12e9d2fe3d",
+   "crosspause40.py": "0509bb02672e2374097c18afd4474a7e6bade160650f5c157eacc9c63af7099a"
+  },
+  "runtime9": "2210b0ca9bb533bd8782f5710c0da05fd8703ab52fea3a2d1776c7e5f0b2efbf",
+  "datasets": {
+   "natural": "8b99c617c8c7c27a87bfa32b5fcc90946c68b40da42aba6ee2004715a0dc7f8d",
+   "edited": "8c533f84762c062fc48489957088a4d90fc1163147064f74cf303d54ea796480"
+  },
+  "kinds": null
+ }
+}

@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from functools import lru_cache
 import json
 import logging
+import subprocess
 import os
 from pathlib import Path, PureWindowsPath
 from threading import Lock
@@ -26,6 +27,7 @@ from .pronunciation_calibration import ARTICLE_SCORE_SCOPE, SHORT_SENTENCE_SCOPE
 from .pronunciada_product import public_assessment
 from .pronunciada_provider import MODEL
 from .pronunciada_shadow import ShadowQueue
+from . import r003
 from .reading import ReadingAttempts, SentenceRetry, demo_word_timings, retry_comparison
 from .speech import SpeechProviders, configured_providers
 from .storage import ArticleDeleted, ArticleStore
@@ -305,6 +307,19 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         page = store.list_first_readings(article_id, before, include_retries=include_retries)
         if page is None:
             raise HTTPException(404, "找不到这篇文章。")
+        versions = {}
+        for first in page["attempts"]:
+            for item in [first, *first.get("retries", [])]:
+                if not attempts.audio_path(item["attempt_id"]).with_name("r003.json").is_file():
+                    continue
+                vid = first["version_id"]
+                if vid not in versions:
+                    versions[vid] = get_article(article_id, store, vid)["body"]
+                raw = store.get_attempt(item["attempt_id"])
+                if raw:
+                    points = r003.history_points([json.loads(raw)], versions[vid], attempts.audio_path)
+                    if points:
+                        item["r003"] = points[0]
         return page
 
     @api.get("/api/articles/{article_id}/insights")
@@ -320,6 +335,13 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
                 analysis = json.loads(pronunciation)
                 if analysis.get("scores") is not None:
                     acoustic[report["attempt_id"]] = _current_pronunciation(report, analysis)
+        def all_recordings():
+            for first_report in readings:
+                yield first_report
+                for retry in store.list_retries(first_report["attempt_id"]):
+                    yield json.loads(retry)
+
+        scores = r003.history_points(all_recordings(), article["body"], attempts.audio_path)
         queue = []
         selected = next((r for r in readings if first_attempt_id is None or r["attempt_id"] == first_attempt_id), None)
         if first_attempt_id is not None and selected is None:
@@ -333,7 +355,7 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             for task in queue:
                 task.update(marks[task["segment_id"]])
         return {"version": article["version"], "version_id": article["version_id"],
-                "recommendations": queue, **progress_series(readings, acoustic)}
+                "r003_history": scores, "recommendations": queue, **progress_series(readings, acoustic)}
 
     def _demo_file(segment: dict, voice: DemoVoice) -> Path:
         try:
@@ -524,6 +546,20 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         if report is None:
             raise HTTPException(404, "找不到这次朗读。")
         return _read_report(report, store)
+
+    @api.get("/api/attempts/{attempt_id}/r003")
+    @api.post("/api/attempts/{attempt_id}/r003")
+    def acoustic_score(attempt_id: str, store: Store, request: Request, response: Response,
+                       official: bool = False) -> dict:
+        response.headers["Cache-Control"] = "no-store"
+        report = get_attempt(attempt_id, store)
+        version = get_article(report["article_id"], store, report["version_id"])
+        try:
+            return r003.assessment(local_directory.resolve(), attempts.audio_path(report["attempt_id"]).resolve(),
+                                   report, version["body"], official if request.method == "POST" else None)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            _LOGGER.warning("Local R003 assessment failed for attempt %s", report["attempt_id"])
+            return {"status": "failed"}
 
     @api.get("/api/attempts/{attempt_id}/pronunciada")
     @api.post("/api/attempts/{attempt_id}/pronunciada")
