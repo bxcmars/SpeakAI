@@ -143,8 +143,8 @@ select { text-overflow: ellipsis; }
 .inline-word { display: inline; font: inherit; line-height: inherit; color: inherit; padding: 0; border: 0; border-radius: 4px; background: transparent; }
 .reading-text .sentence-active { text-decoration: underline solid var(--brand) 2px; text-underline-offset: .23em; text-decoration-skip-ink: none; }
 .inline-word:hover { color: #5040ce; background: #f2efff; }
-.reading-text .inline-word[aria-current="true"] { color: var(--brand); background: transparent; }
-.reading-text ::highlight(speakai-demo-word) { color: var(--brand); background-color: transparent; }
+.reading-text .inline-word[aria-current="true"],
+.reading-text ::highlight(speakai-demo-word) { color: #4224ae; background-color: #ded7ff; }
 .demo-area { container-type: inline-size; border-top: 1px solid var(--line); padding: 14px 22px 17px; background: #fafaff; }
 .demo-picker, .demo-row { display: flex; align-items: center; gap: 11px; }
 .demo-picker { color: var(--muted); margin-bottom: 10px; font-size: 13px; }
