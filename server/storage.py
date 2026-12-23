@@ -351,12 +351,19 @@ class ArticleStore:
                 ON CONFLICT (attempt_id) DO UPDATE SET result = excluded.result
                 """, (attempt_id, result))
 
-    def clear_history(self, expected_ids: list[str]) -> str | None:
+    def clear_history(self, expected_ids: list[str], *, target: str | None = None) -> str | None:
         from datetime import datetime
 
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            ids = {r[0] for r in db.execute("SELECT id FROM attempts")}
+            if target is None:
+                ids = {r[0] for r in db.execute("SELECT id FROM attempts")}
+            else:
+                if not db.execute("SELECT 1 FROM attempts WHERE id=?", (target,)).fetchone():
+                    return None
+                ids = {target}
+                ids.update(r[0] for r in db.execute(
+                    "SELECT attempt_id FROM attempt_retries WHERE first_attempt_id=?", (target,)))
             if not ids or len(ids) != len(expected_ids) or ids != set(expected_ids):
                 return None
             folder = self.path.parent / "backups"
@@ -367,9 +374,15 @@ class ArticleStore:
                 source.backup(backup)
                 if backup.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                     raise OSError("Invalid history backup")
-            for table in ("misrecognitions", "practice_tasks", "review_words", "mastery_daily", "pronunciation_reports",
-                          "attempt_retries", "attempts"):
-                db.execute(f"DELETE FROM {table}")
+            if target is None:
+                for table in ("misrecognitions", "practice_tasks", "review_words", "mastery_daily",
+                              "pronunciation_reports", "attempt_retries", "attempts"):
+                    db.execute(f"DELETE FROM {table}")
+            else:
+                rows = [(key,) for key in ids]
+                for table in ("misrecognitions", "practice_tasks", "pronunciation_reports", "attempt_retries"):
+                    db.executemany(f"DELETE FROM {table} WHERE attempt_id=?", rows)
+                db.executemany("DELETE FROM attempts WHERE id=?", rows)
             self._discard_unused_versions(db)
             return snapshot.name
 
