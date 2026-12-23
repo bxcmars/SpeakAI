@@ -461,6 +461,8 @@ dialog::backdrop { background: rgb(28 26 48 / 40%); }
   overflow-y: auto;
   z-index: 2;
 }
+/* Leave room for rounding when the document scroll height ends on a fractional pixel. */
+@media (min-width: 711px) { .page-records .rail { height: calc(100dvh - 77px); } }
 .page-records .rail-link { flex-shrink: 0; }
 @media (width > 965px) {
   .rail > .primary { flex-shrink: 0; }
@@ -509,7 +511,7 @@ dialog::backdrop { background: rgb(28 26 48 / 40%); }
 .month-grid button[aria-current] { border-color: var(--brand); }
 .month-grid button:hover:enabled, .month-grid button.practiced { color: var(--brand-dark); background: var(--brand-soft); }
 .month-grid button.practiced::after { content: ""; position: absolute; bottom: 3px; left: calc(50% - 2px); height: 4px; width: 4px; border-radius: 50%; background: currentColor; }
-.month-grid button[aria-pressed="true"]:enabled { background: var(--brand); color: white; }
+.month-grid button[aria-pressed="true"]:enabled { outline: 2px solid var(--brand); outline-offset: 1px; }
 .day-activity { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 16px; }
 .day-activity p { margin-top: 8px; }
 .day-entry { display: grid; grid-template-columns: 1fr auto; padding: 10px 0; gap: 2px; overflow-wrap: anywhere; }
@@ -677,3 +679,13 @@ dialog::backdrop { background: rgb(28 26 48 / 40%); }
   .reading-focus .reading-text { min-height: 42dvh; max-height: 60dvh; }
   .reading-toolbar .reading-tip { flex-basis: 100%; }
 }
+
+.mic-level { display: block; width: min(230px, 82%); height: 16px; margin: 0 auto 6px; }
+.mic-level::-webkit-meter-bar { background: #ecebf9; border: none; }
+.mic-level::-webkit-meter-optimum-value { background: linear-gradient(90deg, #7164ed, #199c86); }
+.recorder[aria-busy=true] .recorder-message { color: var(--brand-dark); font-weight: 600; }
+.month-grid button[data-volume=medium] { background: #c8c1ff; color: #302679; }
+.month-grid button[data-volume=high] { background: #5847ca; color: white; }
+.calendar-key { color: var(--muted); font-size: 12px; margin-top: 10px; }
+.review-today { border-top: 1px solid var(--line); padding-top: 14px; }
+.trend-details { margin-block: 12px; }

@@ -176,10 +176,12 @@ async function browser(label, audioFile, run) {
         await click('.record-controls .quiet');
       }
       await delay(wait);
+      assert.ok(await has('.mic-level:not([hidden])'));
       await click('.record-main');
       await waitFor('.draft-controls:not([hidden]) audio[src]');
       if (pause) await keepDraftOnBack();
       await evaluate('document.querySelector(".draft-controls audio").play().then(() => true)');
+      assert.ok(await has('.mic-level[hidden]'));
       await click('.draft-controls .primary');
       await waitFor('.report-content select[aria-label="查看朗读报告"]:not(:disabled)');
       return evaluate('document.querySelector(".report-content select").value');
@@ -960,6 +962,11 @@ try {
     assert.ok(await page.evaluate('[".rail", ".feedback"].every(s => !document.querySelector(s).offsetWidth) && document.querySelector(".recorder").offsetWidth > 0'));
     await page.click('.focus-toggle');
     assert.ok(await page.evaluate('document.querySelector(".feedback").offsetWidth > 0'));
+    await page.click('.wordmark[href="#home"]');
+    await page.waitFor('.resume-demo');
+    await page.click('.resume-demo');
+    await page.waitFor('.demo-scope[value="word"][aria-pressed="true"]');
+    assert.equal(await page.evaluate('document.querySelector(`select[aria-label="示范单词"]`).value'), String(word.id));
     const layouts = [];
     for (const [width, height] of [[1440, 900], [1280, 800], [768, 900], [390, 844]]) {
       await page.viewport(width, height);

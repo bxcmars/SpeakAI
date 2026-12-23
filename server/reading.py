@@ -420,7 +420,7 @@ class ReadingAttempts:
                          self.audio_path(report["attempt_id"]), self._reviewer)
 
     def create(self, store: ArticleStore, version: dict, recording: BinaryIO,
-               *, retry: SentenceRetry | None = None) -> dict:
+               *, retry: SentenceRetry | None = None, progress=None) -> dict:
         reference = _reference(version)
         if retry is not None:
             scope = retry.sentence
@@ -433,7 +433,11 @@ class ReadingAttempts:
         with TemporaryDirectory(prefix=".pending-", dir=self._directory) as directory:
             staging = Path(directory)
             duration = save_recording(recording, staging)
+            if progress:
+                progress("recognize")
             result = self._asr.transcribe(staging / "reading.wav")
+            if progress:
+                progress("analyze")
             alignment = _trace_alignment(reference, result.words)
             matched, omitted = alignment.matched, alignment.omitted
             locations = {id(word): (position, reference[position].sentence_id) for position, word in matched.items()}
@@ -484,6 +488,8 @@ class ReadingAttempts:
                     "demo_audio_url": f"{article_url}/{demo_path}/demo",
                 })
                 report["comparison"] = retry_comparison(first, report)
+            if progress:
+                progress("save")
             payload = json.dumps(report, ensure_ascii=False, allow_nan=False)
             saved = staging.rename(self._directory / attempt_id)
             try:

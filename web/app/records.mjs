@@ -1,5 +1,5 @@
 import { wordBankPanel } from './word-bank.mjs';
-import { clearHistory, allHistory, compareReadings, listArticles, listDeletedArticles } from './api.mjs';
+import { getReviewWords, clearHistory, allHistory, compareReadings, listArticles, listDeletedArticles } from './api.mjs';
 import { insightsPanel } from './insights.mjs';
 import { dailyDurations, duration, formatDate, localDay, recentFirst, routeFor } from './model.mjs';
 import { button, el, heading, icon, link, panel, select, showError, stat, statusBox } from './ui.mjs';
@@ -13,26 +13,50 @@ const reasons = {
 };
 const ranges = [['7', '近 7 天'], ['30', '近 30 天'], ['all', '全部']];
 
-function trend(records) {
-  const chart = panel('首读时长趋势', 'chart');
-  const days = dailyDurations(records);
+function trend(firsts, retries, since) {
+  const chart = panel('学习趋势', 'chart');
+  const days = dailyDurations([...firsts, ...retries]);
+  const counts = new Map();
+  for (const retry of retries) {
+    const key = localDay(new Date(retry.created_at));
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const mastery = el('p', 'muted', '正在读取词库…');
+  chart.append(el('p', 'muted', '每日录音时长 · 含首读和重读'), mastery);
+  const changes = el('details', 'trend-details');
+  changes.hidden = true;
+  chart.append(changes);
+  getReviewWords().then(({ words, mastery_daily = [] }) => {
+    const events = mastery_daily.filter(row => !since || row.day >= since);
+    if (events.length) {
+      changes.hidden = false;
+      changes.append(el('summary', '', '掌握标记变化 · 所选时段'));
+      for (const row of events) changes.append(el('p', '', row.day + ' · 标为掌握 ' + row.gained + ' 次 · 取消 ' + row.removed + ' 次'));
+    }
+    const mastered = words.filter(w => w.status === 'mastered').length;
+    const focus = words.filter(w => w.status === 'focus').length;
+    mastery.textContent = '当前词库 · 自标已掌握 ' + mastered + ' / ' + words.length + ' 词 · 重点练习 ' + focus + ' 词（不限日期）';
+  }).catch(() => { mastery.textContent = '暂时无法读取词库状态。'; });
+  if (days.length) {
+    const details = el('details', 'trend-details');
+    details.append(el('summary', '', '查看每日时长与重读次数'));
+    const values = el('ul');
+    for (const day of days) values.append(el('li', '', day.day + ' · ' + duration(day.seconds) + ' · 重读 ' + (counts.get(day.day) ?? 0) + ' 次'));
+    details.append(values);
+    chart.append(details);
+  }
   if (days.length < 2) {
-    chart.append(statusBox('需要至少两天的首读', days.length
+    chart.append(statusBox('至少两天的练习可生成趋势图', days.length
       ? '当前范围只有一天记录。可以切到「全部」查看更早的练习。'
-      : '完成首读后，这里会显示每日的首读时长。', 'chart'));
+      : '提交录音后可查看每日时长。', 'chart'));
     return chart;
   }
   const plot = el('div', 'trend-plot');
   const canvas = el('canvas');
   canvas.setAttribute('role', 'img');
-  canvas.setAttribute('aria-label', '每日首读总时长折线图，各日数据见图表下方');
+  canvas.setAttribute('aria-label', '每日录音总时长折线图，各日数据见上方明细');
   plot.append(canvas);
-  const details = el('details', 'trend-details');
-  details.append(el('summary', '', '查看每日时长'));
-  const values = el('ul');
-  for (const day of days) values.append(el('li', '', day.day + ' · ' + duration(day.seconds)));
-  details.append(values);
-  chart.append(plot, details);
+  chart.append(plot);
 
   const format = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' });
   const toDate = day => new Date(day + 'T00:00:00');
@@ -365,7 +389,7 @@ export async function showRecords(root, { route, navigate, reload, replaceRoute 
         list.append(more);
       }
     }
-    body.replaceChildren(stats, trend(firsts), list);
+    body.replaceChildren(stats, trend(firsts, retries, dateRange === 'all' ? null : firstDay), list);
   }
 
   render();

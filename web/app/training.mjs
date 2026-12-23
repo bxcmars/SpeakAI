@@ -1,3 +1,4 @@
+import { lastDemo } from './activity.mjs';
 import { demoUrl, getArticle, getAttempt, getDemoTrack, getRetries, listArticles, wordDemoUrl } from './api.mjs';
 import { addLesson, reviewControl } from './coach.mjs';
 import { listeningRanges, retrySummary } from './practice.mjs';
@@ -672,6 +673,13 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       await demoAudio.play();
       if (demoTrack !== track || !demoPlaying) return;
       setDemoHint('');
+      if (!retryTarget) {
+        const unit = scope === 'word' ? '词' : scope === 'sentence' ? '句段' : '句';
+        const position = scope === 'word' ? wordSelect.selectedIndex : scope === 'sentence'
+          ? sentenceSelect.selectedIndex : sentences.indexOf(segment);
+        remember('position', JSON.stringify({ article: article.article_id, version: article.version_id,
+          scope, paragraph: paragraphSelect.value, id: segment.id, label: '第 ' + (position + 1) + ' ' + unit }));
+      }
       prefetchDemo();
     } catch (error) {
       if (demoTrack !== track || !demoPlaying) return;
@@ -1135,7 +1143,16 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     close() { acoustic?.close(); stopPlayback(); cancelAnimationFrame(frame); recorder.close(); },
   });
   setMode('follow');
+  const saved = route.action === 'listen' && !retryTarget ? lastDemo() : null;
+  const resume = saved?.article === article.article_id && saved.version === article.version_id && scopeOptions.includes(saved.scope);
+  if (resume) {
+    scope = saved.scope;
+    if (scope === 'sentence') selectedSegment = article.retry_segments.find(s => s.id === saved.id) ?? selectedSegment;
+    if (scope === 'word' && demoWords.some(w => w.id === saved.id)) wordSelect.value = String(saved.id);
+    if (scope === 'paragraph' && paragraphs.some(p => String(p.id) === saved.paragraph)) paragraphSelect.value = saved.paragraph;
+  }
   changeDemo(selectedSegment);
+  if (resume) moveDemo(demoQueue.findIndex(part => part.id === saved.id));
   renderReport();
   if (route.action === 'record') {
     recorder.panel.scrollIntoView({ block: 'center' });

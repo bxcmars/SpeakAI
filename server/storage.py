@@ -73,6 +73,11 @@ CREATE TABLE IF NOT EXISTS review_words (
     word TEXT PRIMARY KEY,
     status TEXT NOT NULL DEFAULT 'review' CHECK(status IN ('review','focus','mastered'))
 );
+CREATE TABLE IF NOT EXISTS mastery_daily (
+    day TEXT PRIMARY KEY,
+    gained INTEGER NOT NULL DEFAULT 0,
+    removed INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS pronunciation_reports (
     attempt_id TEXT PRIMARY KEY REFERENCES attempts(id),
     result TEXT NOT NULL
@@ -272,12 +277,22 @@ class ArticleStore:
             states = dict(db.execute("SELECT word, status FROM review_words"))
             db.executemany("INSERT OR IGNORE INTO review_words(word) VALUES (?)",
                            [(w,) for w in words if w not in states])
-            return {"tasks": tasks, "counts": counts, "changes": changes, "words": [
+            daily = [dict(row) for row in db.execute("SELECT * FROM mastery_daily ORDER BY day DESC")]
+            return {"mastery_daily": daily, "tasks": tasks, "counts": counts, "changes": changes, "words": [
                 {"word": word, "status": states.get(word, "review"), "examples": examples}
                 for word, examples in sorted(words.items(), key=lambda pair: (-len(pair[1]), pair[0]))]}
 
     def set_word_status(self, word, status):
         with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            previous = db.execute("SELECT status FROM review_words WHERE word=?", (word,)).fetchone()
+            if previous is None:
+                return 0
+            gained = status == "mastered"
+            if gained != (previous[0] == "mastered"):
+                db.execute("INSERT INTO mastery_daily(day, gained, removed) VALUES (date('now','localtime'), ?, ?) "
+                           "ON CONFLICT(day) DO UPDATE SET gained=gained+excluded.gained, "
+                           "removed=removed+excluded.removed", (int(gained), int(not gained)))
             return db.execute("UPDATE review_words SET status=? WHERE word=?", (status, word)).rowcount
 
     def task_marks(self, attempt_id, segments, update=None, *, legacy=False):
@@ -352,7 +367,7 @@ class ArticleStore:
                 source.backup(backup)
                 if backup.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                     raise OSError("Invalid history backup")
-            for table in ("misrecognitions", "practice_tasks", "review_words", "pronunciation_reports",
+            for table in ("misrecognitions", "practice_tasks", "review_words", "mastery_daily", "pronunciation_reports",
                           "attempt_retries", "attempts"):
                 db.execute(f"DELETE FROM {table}")
             self._discard_unused_versions(db)

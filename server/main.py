@@ -420,12 +420,28 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             raise HTTPException(404, "找不到这个版本中的指定单词。")
         return _demo_response(word, voice)
 
-    async def _save_reading(store: Store, version: dict, file: FormUpload,
+    active_readings = {}
+
+    @api.get("/api/reading-progress/{token}")
+    async def reading_progress(token: str, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return {"stage": active_readings.get(token)}
+
+    async def _save_reading(request: Request, store: Store, version: dict, file: FormUpload,
                             retry: SentenceRetry | None = None) -> dict:
         if version.get("deleted"):
             raise HTTPException(409, "请先恢复这篇文章，再继续录音。")
+        token = request.headers.get("x-reading-token")
+        if token and (len(token) != 36 or token in active_readings):
+            raise HTTPException(409, "提交标识无效或已在使用。")
+
+        def progress(stage):
+            if token:
+                active_readings[token] = stage
+
+        progress("prepare")
         try:
-            report = await run_in_threadpool(attempts.create, store, version, file.file, retry=retry)
+            report = await run_in_threadpool(attempts.create, store, version, file.file, retry=retry, progress=progress)
         except ArticleDeleted as error:
             raise HTTPException(409, str(error)) from error
         except RecordingError as error:
@@ -439,6 +455,9 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             _LOGGER.exception("Could not save reading for article %s version %s",
                               version["article_id"], version["version_id"])
             raise HTTPException(500, "处理录音失败。请查看本机服务日志后重试。") from error
+        finally:
+            if token:
+                active_readings.pop(token, None)
         shadow = api.state.shadow
         if shadow is not None:
             try:
@@ -451,7 +470,7 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
     async def create_attempt(request: Request, store: Store) -> dict:
         async with _attempt_form(request, "article_id", "version_id") as ((article_id, version_id), file):
             version = await run_in_threadpool(get_article, article_id, store, version_id)
-            return await _save_reading(store, version, file)
+            return await _save_reading(request, store, version, file)
 
     @lru_cache(maxsize=32)
     def _review_legacy(raw, modified):
@@ -603,7 +622,7 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
                 retry = SentenceRetry(first, _get_sentence(version, scope_ids[0]))
             else:
                 retry = SentenceRetry(first, _get_retry_segment(version, retry_segment_id), by_punctuation=True)
-            return await _save_reading(store, version, file, retry)
+            return await _save_reading(request, store, version, file, retry)
 
     @api.get("/api/attempts/{attempt_id}/retries")
     def list_retries(attempt_id: str, store: Store) -> list[dict]:

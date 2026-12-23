@@ -60,6 +60,7 @@ export async function startRecording({
   }
 
   return {
+    stream,
     get state() { return recorder.state; },
     finished,
     pause() { if (recorder.state === 'recording') recorder.pause(); },
