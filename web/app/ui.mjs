@@ -91,6 +91,16 @@ export function select(label, values) {
   return node;
 }
 
+export function openModal(dialog) {
+  // Keep the page at its original width while the backdrop covers the gutter.
+  const root = document.documentElement;
+  if (!document.querySelector('dialog[open]')) {
+    const gutter = Math.max(0, window.innerWidth - root.getBoundingClientRect().width);
+    root.style.setProperty('--modal-gutter', gutter + 'px');
+  }
+  dialog.showModal();
+}
+
 export function askConfirmation(title, action, message) {
   if (document.querySelector('.app-confirm')) return Promise.resolve(false);
   const dialog = el('dialog', 'app-confirm');
@@ -125,6 +135,6 @@ export function askConfirmation(title, action, message) {
       if (event.clientX < r.left || event.clientX > r.right ||
           event.clientY < r.top || event.clientY > r.bottom) finish(false);
     };
-    dialog.showModal();
+    openModal(dialog);
   });
 }

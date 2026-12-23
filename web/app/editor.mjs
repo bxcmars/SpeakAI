@@ -1,5 +1,5 @@
 import { previewImport, saveArticle } from './api.mjs';
-import { button, el, iconButton } from './ui.mjs';
+import { button, el, iconButton, openModal } from './ui.mjs';
 
 const dialog = document.getElementById('editor');
 
@@ -102,6 +102,6 @@ export function editArticle({ article, sample, onSaved }) {
   dialog.oncancel = discard;
   close.addEventListener('click', discard);
   cancel.addEventListener('click', discard);
-  dialog.showModal();
+  openModal(dialog);
   name.focus();
 }
