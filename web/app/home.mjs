@@ -1,5 +1,5 @@
-import { listArticles, getActivity } from './api.mjs';
-import { learningSummary } from './activity.mjs';
+import { listArticles, getActivity, getReviewWords } from './api.mjs';
+import { lastDemo, learningSummary, nextReview } from './activity.mjs';
 import { duration, formatDate, localDay, routeFor } from './model.mjs';
 import { button, el, heading, icon, link, panel, select, showError, stat } from './ui.mjs';
 
@@ -16,7 +16,7 @@ function calendar({ days, today }, now) {
   const grid = el('div', 'month-grid');
   const details = el('div', 'day-activity');
   details.setAttribute('aria-live', 'polite');
-  box.append(controls, grid, details);
+  box.append(controls, grid, el('p', 'calendar-key', '每日录音次数 · 浅紫 1 次 · 中紫 2–3 次 · 深紫 4 次以上'), details);
   let selected = new Date(now);
   function showDay() {
     const key = localDay(selected);
@@ -47,6 +47,7 @@ function calendar({ days, today }, now) {
       if (i === 1) cell.style.gridColumnStart = String((date.getDay() + 6) % 7 + 1);
       cell.disabled = key > today;
       cell.dataset.day = key;
+      if (times) cell.dataset.volume = times >= 4 ? 'high' : times >= 2 ? 'medium' : 'low';
       if (key === today) cell.setAttribute('aria-current', 'date');
       cell.setAttribute('aria-label', dayLabel(date) + '，练习 ' + times + ' 次');
       cell.onclick = () => { selected = date; showDay(); };
@@ -69,7 +70,7 @@ export async function showHome(root, { openEditor, reload }) {
   const page = el('div', 'home-page');
   const now = new Date();
   const top = el('div', 'workspace-heading');
-  top.append(heading('学习首页', now.getFullYear() + '年' + dayLabel(now)),
+  top.append(heading('个人口语练习', now.getFullYear() + '年' + dayLabel(now)),
     link('查看学习记录', '#records', 'chart'));
   const pending = el('p', 'panel notice', '正在读取本机练习记录…');
   pending.setAttribute('role', 'status');
@@ -127,6 +128,30 @@ export async function showHome(root, { openEditor, reload }) {
     actions.append(sample);
   }
   left.append(tasks);
+  if (latest) getReviewWords().then(data => {
+    const review = nextReview(data);
+    if (!review || !tasks.isConnected) return;
+    const { word, status, example } = review;
+    const row = el('div', 'resume-row review-today');
+    const copy = el('div');
+    copy.append(el('strong', '', (status === 'focus' ? '重点复习' : '建议核听') + ' · ' + word),
+      el('p', 'muted', example.title + ' · 先核听原声，再决定是否重练。'));
+    row.append(copy, link('复习这一句', training({ attempt: example.attempt_id, segment: example.segment_id }),
+      'headphones', 'button secondary slim'));
+    tasks.append(row);
+  }).catch(() => tasks.append(el('p', 'muted', '暂时无法读取薄弱词，仍可进行朗读。')));
+  const saved = lastDemo();
+  const listening = articles.find(a => a.article_id === saved?.article && a.version_id === saved.version);
+  if (listening) {
+    const row = el('div', 'resume-row');
+    const copy = el('div');
+    copy.append(el('strong', '', listening.title), el('p', 'muted', '上次示范 · ' + saved.label));
+    row.append(copy, link('继续跟读', training({ article: listening.article_id, action: 'listen' }),
+      'headphones', 'button secondary slim resume-demo'));
+    const session = panel('继续上次跟读', 'headphones');
+    session.append(row);
+    left.append(session);
+  }
   if (latest) {
     const resume = panel('继续上次练习', 'headphones');
     const line = el('div', 'resume-row');

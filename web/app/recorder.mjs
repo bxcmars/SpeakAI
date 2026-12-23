@@ -27,7 +27,9 @@ export function makeRecorder({ target, blockMessage, onChange, stopPlayback, onS
   const pause = button('暂停', 'pause', 'button quiet');
   const main = button('开始录音', 'mic', 'button record-main');
   const reset = button('重录', 'reset', 'button quiet');
-  controls.append(pause, main, reset);
+  const discard = button('删除', 'close', 'button discard-draft');
+  discard.setAttribute('aria-label', '删除未提交的录音');
+  controls.append(pause, main, reset, discard);
 
   const preview = el('audio', 'audio');
   preview.controls = true;
@@ -36,7 +38,32 @@ export function makeRecorder({ target, blockMessage, onChange, stopPlayback, onS
   const draftControls = el('div', 'draft-controls');
   const upload = button('提交评测', 'check', 'button primary');
   draftControls.append(el('p', 'muted', '录音将用于本次朗读分析。'), preview, upload);
-  panel.append(title, time, controls, state, hint, draftControls);
+  const meter = el('meter', 'mic-level');
+  meter.setAttribute('aria-label', '麦克风输入音量');
+  meter.max = 100;
+  meter.hidden = true;
+  panel.append(title, time, meter, controls, state, hint, draftControls);
+
+  let context, analyser, samples;
+  function startMeter(stream) {
+    try {
+      context = new AudioContext();
+      analyser = context.createAnalyser();
+      analyser.fftSize = 2048;
+      samples = new Float32Array(analyser.fftSize);
+      context.createMediaStreamSource(stream).connect(analyser);
+      meter.hidden = false;
+      const current = context;
+      current.resume().catch(() => { if (context === current) stopMeter(); });
+    } catch { stopMeter(); }
+  }
+  function stopMeter() {
+    meter.hidden = true;
+    meter.value = 0;
+    analyser = samples = null;
+    context?.close().catch(() => {});
+    context = null;
+  }
 
   let capture;
   let draft;
@@ -49,6 +76,14 @@ export function makeRecorder({ target, blockMessage, onChange, stopPlayback, onS
   let recordingTarget;
 
   function updateTimer() {
+    if (analyser && resumedAt !== null) {
+      analyser.getFloatTimeDomainData(samples);
+      let power = 0;
+      for (const sample of samples) power += sample * sample;
+      const db = 10 * Math.log10(power / samples.length || 1e-10);
+      meter.value = Math.max(0, Math.min(100, (db + 60) * 100 / 60));
+      meter.title = meter.value > 0 ? '麦克风输入 ' + Math.round(db) + ' dBFS' : '暂未检测到明显声音';
+    }
     time.value = clockText(elapsed + (resumedAt == null ? 0 : (performance.now() - resumedAt) / 1000));
   }
 
@@ -56,12 +91,13 @@ export function makeRecorder({ target, blockMessage, onChange, stopPlayback, onS
     if (resumedAt != null) elapsed += (performance.now() - resumedAt) / 1000;
     resumedAt = null;
     clearInterval(interval);
+    meter.value = 0;
     updateTimer();
   }
 
   function beginTimer() {
     resumedAt = performance.now();
-    interval = setInterval(updateTimer, 200);
+    interval = setInterval(updateTimer, 80);
   }
 
   function clearDraft() {
@@ -84,12 +120,12 @@ export function makeRecorder({ target, blockMessage, onChange, stopPlayback, onS
     draftControls.hidden = !draft;
     main.hidden = Boolean(draft);
     pause.hidden = !capture;
-    reset.hidden = !draft;
+    reset.hidden = discard.hidden = !draft;
     pause.textContent = capture?.state === 'paused' ? '继续' : '暂停';
     setMain(capture ? '结束录音' : '开始录音', capture ? 'stop' : 'mic');
     main.disabled = Boolean(pending || (!capture && reason) || capture?.state === 'inactive');
     pause.disabled = main.disabled;
-    reset.disabled = Boolean(pending);
+    reset.disabled = discard.disabled = Boolean(pending);
     upload.disabled = Boolean(pending);
     state.hidden = Boolean(reason) && !capture && !draft;
     hint.hidden = Boolean(capture || draft);
@@ -114,6 +150,8 @@ export function makeRecorder({ target, blockMessage, onChange, stopPlayback, onS
         return;
       }
       capture = session;
+      startMeter(session.stream);
+      session.finished.then(stopMeter, stopMeter);
       state.textContent = '正在录音';
       beginTimer();
       session.finished.then(file => {
@@ -165,15 +203,29 @@ export function makeRecorder({ target, blockMessage, onChange, stopPlayback, onS
     clearDraft();
     begin();
   });
+  discard.addEventListener('click', () => {
+    if (!draft || pending || !window.confirm('删除这段未提交的录音？删除后无法恢复，已保存的记录不受影响。')) return;
+    clearDraft();
+    recordingTarget = null;
+    elapsed = 0;
+    updateTimer();
+    state.textContent = '已删除本次录音。';
+    update();
+    main.focus();
+  });
   preview.addEventListener('play', () => stopPlayback(preview));
   upload.addEventListener('click', async () => {
     if (!draft || pending) return;
     preview.pause();
     pending = 'upload';
-    state.textContent = '正在分析这段朗读…';
+    const stages = { prepare: '正在处理录音格式…', recognize: '正在识别语音…', analyze: '正在对齐原文、分析停顿…', save: '正在保存练习记录…' };
+    state.textContent = '正在提交录音至本机…';
+    panel.setAttribute('aria-busy', 'true');
     update();
     try {
-      const report = await submitRecording(draft, recordingTarget);
+      const report = await submitRecording(draft, recordingTarget, stage => {
+        if (!closed && Object.hasOwn(stages, stage) && state.textContent !== stages[stage]) state.textContent = stages[stage];
+      });
       if (closed) return;
       clearDraft();
       state.textContent = '本次朗读已保存。';
@@ -181,6 +233,7 @@ export function makeRecorder({ target, blockMessage, onChange, stopPlayback, onS
     } catch (error) {
       if (!closed) state.textContent = '提交失败。' + (error instanceof TypeError ? '请确认本机服务已启动后重试。' : error.message);
     } finally {
+      panel.removeAttribute('aria-busy');
       pending = '';
       if (!closed) update();
     }
@@ -192,6 +245,7 @@ export function makeRecorder({ target, blockMessage, onChange, stopPlayback, onS
     capturing: () => Boolean(capture || pending === 'permission'),
     close() {
       closed = true;
+      stopMeter();
       freezeTimer();
       if (capture) {
         capture.stop().catch(() => {});

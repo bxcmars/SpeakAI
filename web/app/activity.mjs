@@ -1,5 +1,23 @@
 import { localDay, recentFirst } from './model.mjs';
 
+export function nextReview({ words, tasks }) {
+  const skipped = new Set(tasks.filter(t => t.skipped).map(t => t.attempt_id + ':' + t.segment_id));
+  for (const status of ['focus', 'review']) {
+    for (const word of words) {
+      if (word.status !== status) continue;
+      const example = word.examples.find(e => e.change !== 'matched' &&
+        !skipped.has(e.attempt_id + ':' + e.segment_id));
+      if (example) return { word: word.word, status, example };
+    }
+  }
+  return null;
+}
+
+export function lastDemo() {
+  try { return JSON.parse(localStorage.getItem('speakai.reader.position')); }
+  catch { return null; }
+}
+
 export function learningSummary(rows, now = new Date()) {
   const today = localDay(now);
   const monday = new Date(now);

@@ -10,6 +10,61 @@ from test_article_api import request, running_server
 from test_reading_comparison import MODEL
 
 
+class HistoryClearTests(unittest.TestCase):
+    def test_purge_only_confirmed_trash_preserves_history(self):
+        with TemporaryDirectory() as folder:
+            store = ArticleStore(Path(folder) / "test.sqlite3")
+            a, b, c = [store.create(title, "Read aloud.") for title in "ABC"]
+            store.save_attempt("first", a["version_id"], "{}")
+            x, y, z = [item["article_id"] for item in (a, b, c)]
+            store.set_deleted(x, True)
+            store.set_deleted(y, True)
+            self.assertFalse(store.purge_articles([z]))
+            self.assertFalse(store.purge_articles([x], all_deleted=True))
+            self.assertTrue(store.purge_articles([x]))
+            self.assertFalse(store.set_deleted(x, False))
+            self.assertTrue(store.get(x)["purged"])
+            self.assertTrue(store.purge_articles([y], all_deleted=True))
+            self.assertIsNone(store.get(y))
+            self.assertEqual(store.list_articles(True), [])
+            self.assertEqual(len(store.list_articles(True, include_history=True)), 1)
+            self.assertEqual(len(store.learning_activity()), 1)
+            self.assertEqual(store.get(z), c)
+            store.clear_history(["first"])
+            self.assertIsNone(store.get(x))
+
+
+    def test_clear_snapshots_history_and_keeps_articles(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "test.sqlite3"
+            store = ArticleStore(path)
+            article = store.create("Sample", "Read aloud.")
+            store.favorites(update=(article["article_id"], True))
+            store.save_attempt("first", article["version_id"], "{}")
+            store.save_attempt("retry", article["version_id"], "{}", first_attempt_id="first")
+            ids = ["first", "retry"]
+            self.assertIsNone(store.clear_history(["first"]))
+            self.assertEqual(len(store.learning_activity()), 2)
+            name = store.clear_history(ids)
+            self.assertEqual(store.learning_activity(), [])
+            self.assertEqual(store.favorites(), [article["article_id"]])
+            self.assertEqual(store.get(article["article_id"]), article)
+            backup = ArticleStore(path.parent / "backups" / name)
+            self.assertEqual(len(backup.learning_activity()), 2)
+            self.assertEqual(backup.list_retries("first"), [backup.get_attempt("retry")])
+
+    def test_backup_failure_retains_history(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "test.sqlite3"
+            store = ArticleStore(path)
+            article = store.create("Sample", "Read aloud.")
+            store.save_attempt("first", article["version_id"], "{}")
+            (path.parent / "backups").touch()
+            with self.assertRaises(OSError):
+                store.clear_history(["first"])
+            self.assertEqual(store.get_attempt("first"), "{}")
+
+
 class PracticeInsightTests(unittest.TestCase):
     def test_unresolved_insertion_points_link_to_the_smallest_relevant_segment(self):
         article = {"article_id": 2, "version_id": 5, "title": "Practice", "retry_segments": [

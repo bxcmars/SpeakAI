@@ -103,7 +103,7 @@ export function showPhonemes(root) {
         compare.scrollTop = 0;
       };
       grid.append(tile);
-      if (key === 'TH') choose(key, tile);
+      if (key === 'AA') choose(key, tile);
     }
     group.append(grid);
     library.append(group);

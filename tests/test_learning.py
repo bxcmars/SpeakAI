@@ -55,6 +55,12 @@ class LearningTests(unittest.TestCase):
                 data = request(port, "POST", "/api/review-words")[1]
                 self.assertEqual(data["changes"], {"unconfirmed": 1, "pending": 1})
                 self.assertEqual(data["words"][0]["status"], "focus")
+                self.assertEqual(data["mastery_daily"], [])
+                for status in ("mastered", "mastered", "review"):
+                    self.assertEqual(request(port, "PUT", "/api/review-words/fresh", {"status": status})[0], 200)
+                events = request(port, "POST", "/api/review-words")[1]["mastery_daily"]
+                self.assertEqual(sum(row["gained"] for row in events), 1)
+                self.assertEqual(sum(row["removed"] for row in events), 1)
                 self.assertEqual(data["tasks"][0]["attempt_id"], "a0")
                 request(port, "DELETE", "/api/articles/1")
                 hidden = request(port, "POST", "/api/review-words")[1]

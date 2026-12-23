@@ -19,7 +19,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 
 from .asr import MAX_BYTES, AsrUnavailable, RecordingError, clip_recording, clip_recording_samples
 from .comparison import compare_readings
-from .demo import DEFAULT_DEMO_VOICE, DemoUnavailable, DemoVoice
+from .demo import DEFAULT_DEMO_VOICE, DemoUnavailable, DemoVoice, continuous_wav
 from .imports import MAX_IMPORT_BYTES, ArticleImportError, preview_document
 from .progress import progress_series, recommended_practice
 from .pronunciation_calibration import ARTICLE_SCORE_SCOPE, SHORT_SENTENCE_SCOPE
@@ -218,8 +218,14 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         return version
 
     @api.get("/api/articles")
-    def list_articles(store: Store, deleted: bool = False) -> list[dict]:
-        return store.list_articles(deleted)
+    def list_articles(store: Store, deleted: bool = False, include_history: bool = False) -> list[dict]:
+        return store.list_articles(deleted, include_history=include_history)
+
+    @api.delete("/api/article-trash")
+    def purge_articles(ids: list[int], store: Store, all_deleted: bool = False):
+        if not store.purge_articles(ids, all_deleted=all_deleted):
+            raise HTTPException(409, "已删除列表已变化，请刷新后再试。")
+        return {"removed": len(set(ids))}
 
     def _set_article_deleted(article_id: int, store: Store, deleted: bool) -> dict:
         if not store.set_deleted(article_id, deleted):
@@ -244,6 +250,18 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
     @api.get("/api/learning-activity")
     def learning_activity(store: Store):
         return store.learning_activity()
+
+    @api.delete("/api/learning-activity")
+    def clear_history(attempt_ids: list[str], store: Store):
+        import sqlite3
+
+        try:
+            backup = store.clear_history(attempt_ids)
+        except (OSError, sqlite3.Error) as error:
+            raise HTTPException(409, "备份或清空失败，记录已保留。请检查磁盘空间和写入权限。") from error
+        if not backup:
+            raise HTTPException(409, "学习记录已变化，请刷新后重新确认。")
+        return {"backup": backup}
 
     @api.post("/api/favorites")
     def favorites(legacy: list[int], store: Store):
@@ -325,10 +343,12 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             raise HTTPException(500, "生成示范音失败。请查看本机服务日志后重试。") from error
 
     def _demo_response(segment: dict, voice: DemoVoice = DEFAULT_DEMO_VOICE,
-                       track: str | None = None) -> FileResponse:
+                       track: str | None = None, continuous: bool = False) -> Response:
         wav = _demo_file(segment, voice)
         if track is not None and wav.stem != track:
             raise HTTPException(409, "示范音已更新，请重新播放。")
+        if continuous:
+            return Response(continuous_wav(wav), media_type="audio/wav", headers={"Cache-Control": "no-store"})
         return FileResponse(wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
     @lru_cache(maxsize=128)
@@ -337,8 +357,10 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
 
     @api.get("/api/articles/{article_id}/versions/{version_id}/sentences/{sentence_id}/demo")
     def sentence_demo(article_id: int, version_id: int, sentence_id: int, store: Store,
-                      track: str | None = None, voice: DemoVoice = DEFAULT_DEMO_VOICE) -> FileResponse:
-        return _demo_response(_get_sentence(get_article(article_id, store, version_id), sentence_id), voice, track)
+                      track: str | None = None, voice: DemoVoice = DEFAULT_DEMO_VOICE,
+                      continuous: bool = False) -> Response:
+        sentence = _get_sentence(get_article(article_id, store, version_id), sentence_id)
+        return _demo_response(sentence, voice, track, continuous)
 
     @api.get("/api/articles/{article_id}/versions/{version_id}/retry-segments/{segment_id}/demo")
     def retry_segment_demo(article_id: int, version_id: int, segment_id: int, store: Store,
@@ -398,12 +420,28 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             raise HTTPException(404, "找不到这个版本中的指定单词。")
         return _demo_response(word, voice)
 
-    async def _save_reading(store: Store, version: dict, file: FormUpload,
+    active_readings = {}
+
+    @api.get("/api/reading-progress/{token}")
+    async def reading_progress(token: str, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return {"stage": active_readings.get(token)}
+
+    async def _save_reading(request: Request, store: Store, version: dict, file: FormUpload,
                             retry: SentenceRetry | None = None) -> dict:
         if version.get("deleted"):
             raise HTTPException(409, "请先恢复这篇文章，再继续录音。")
+        token = request.headers.get("x-reading-token")
+        if token and (len(token) != 36 or token in active_readings):
+            raise HTTPException(409, "提交标识无效或已在使用。")
+
+        def progress(stage):
+            if token:
+                active_readings[token] = stage
+
+        progress("prepare")
         try:
-            report = await run_in_threadpool(attempts.create, store, version, file.file, retry=retry)
+            report = await run_in_threadpool(attempts.create, store, version, file.file, retry=retry, progress=progress)
         except ArticleDeleted as error:
             raise HTTPException(409, str(error)) from error
         except RecordingError as error:
@@ -417,6 +455,9 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             _LOGGER.exception("Could not save reading for article %s version %s",
                               version["article_id"], version["version_id"])
             raise HTTPException(500, "处理录音失败。请查看本机服务日志后重试。") from error
+        finally:
+            if token:
+                active_readings.pop(token, None)
         shadow = api.state.shadow
         if shadow is not None:
             try:
@@ -429,7 +470,7 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
     async def create_attempt(request: Request, store: Store) -> dict:
         async with _attempt_form(request, "article_id", "version_id") as ((article_id, version_id), file):
             version = await run_in_threadpool(get_article, article_id, store, version_id)
-            return await _save_reading(store, version, file)
+            return await _save_reading(request, store, version, file)
 
     @lru_cache(maxsize=32)
     def _review_legacy(raw, modified):
@@ -581,7 +622,7 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
                 retry = SentenceRetry(first, _get_sentence(version, scope_ids[0]))
             else:
                 retry = SentenceRetry(first, _get_retry_segment(version, retry_segment_id), by_punctuation=True)
-            return await _save_reading(store, version, file, retry)
+            return await _save_reading(request, store, version, file, retry)
 
     @api.get("/api/attempts/{attempt_id}/retries")
     def list_retries(attempt_id: str, store: Store) -> list[dict]:

@@ -114,3 +114,29 @@ class DemoAudio:
             temporary_path.replace(destination)
         finally:
             temporary_path.unlink(missing_ok=True)
+
+
+def continuous_wav(path: Path) -> bytes:
+    """Shorten only quiet trailing padding. Keep the original word time origin."""
+    import numpy as np
+
+    raw = path.read_bytes()
+    with wave.open(BytesIO(raw), "rb") as wav:
+        if wav.getnchannels() != 1 or wav.getsampwidth() != 2:
+            return raw
+        rate = wav.getframerate()
+        pcm = wav.readframes(wav.getnframes())
+    samples = np.frombuffer(pcm, dtype="<i2")
+    tail = samples[-int(rate * .35):]
+    audible = np.flatnonzero((tail > 100) | (tail < -100))
+    if not audible.size:
+        return raw
+    padding = len(tail) - int(audible[-1]) - 1
+    trim = min(int(rate * .215), padding - int(rate * .055))
+    if trim < int(rate * .03):
+        return raw
+    output = BytesIO()
+    with wave.open(output, "wb") as wav:
+        wav.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+        wav.writeframes(pcm[:-2 * trim])
+    return output.getvalue()

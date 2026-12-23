@@ -197,7 +197,7 @@ function drawReference(container, result, scope, singleSentence, requestScore) {
 
 export function acousticPanel(report, playClip, {singleSentence = false, coach} = {}) {
   const scope = report.scope === 'sentence' ? 'short_sentence' : report.scope === 'article' ? 'article' : null;
-  const section = panel('发音分析', 'volume');
+  const section = panel('发音表现', 'volume');
   section.classList.add('acoustic-panel');
   const message = el('p', 'muted', '正在读取已保存的分析…');
   message.setAttribute('role', 'status');
@@ -206,7 +206,9 @@ export function acousticPanel(report, playClip, {singleSentence = false, coach} 
   reference.setAttribute('aria-live', 'polite');
   const run = button('分析发音证据', 'volume');
   run.disabled = true;
-  section.append(reference, message, run, resultBody);
+  const lessons = el('a', 'button secondary slim', '查看音素示范与易混音');
+  lessons.href = '#phonemes';
+  section.append(reference, el('h3', 'correction-title', '发音纠正'), message, run, resultBody, lessons);
   const lifecycle = new AbortController();
   let referenceTimer;
   let result;
@@ -215,7 +217,7 @@ export function acousticPanel(report, playClip, {singleSentence = false, coach} 
   function draw() {
     resultBody.replaceChildren();
     if (!result || result.status === 'not_analyzed') {
-      message.textContent = '分析录音中的音素位置，并回听对应原声。';
+      message.textContent = '先定位音素，再对照示范和原声练习。';
       return;
     }
     message.textContent = result.message || (result.phones?.length ? '展开音素并回听原声。' : '本次录音未取得可靠声学证据。');
@@ -226,14 +228,14 @@ export function acousticPanel(report, playClip, {singleSentence = false, coach} 
     }
     if (!result.phones?.length) return;
     const details = el('details', 'acoustic-details');
-    details.append(el('summary', '', '可回听的音素（' + result.phones.length + '）'));
+    details.append(el('summary', '', '对照原声与示范 · 可回听的音素（' + result.phones.length + '）'));
     for (const phone of result.phones.slice(0, shown)) {
       const item = el('div', 'finding');
       const target = phoneLesson(phone.expected_phone);
       const expected = target ? ' · 目标 /' + target.ipa + '/' : phone.expected_phone ? ' · 目标编码 ' + phone.expected_phone : '';
       item.append(el('strong', '', (phone.word ?? '') + expected));
       const candidate = phoneLesson(phone.observed_phone);
-      const observed = candidate ? '声学候选 /' + candidate.ipa + '/ · ' : '';
+      const observed = candidate ? '声学候选（需核听） /' + candidate.ipa + '/ · ' : '';
       item.append(el('p', '', observed + Number(phone.start_seconds).toFixed(2) + '–' + Number(phone.end_seconds).toFixed(2) + ' 秒'));
       if (phone.audio_url) {
         const replay = button('回听音素', 'play', 'button secondary slim');

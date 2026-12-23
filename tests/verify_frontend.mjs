@@ -176,10 +176,12 @@ async function browser(label, audioFile, run) {
         await click('.record-controls .quiet');
       }
       await delay(wait);
+      assert.ok(await has('.mic-level:not([hidden])'));
       await click('.record-main');
       await waitFor('.draft-controls:not([hidden]) audio[src]');
       if (pause) await keepDraftOnBack();
       await evaluate('document.querySelector(".draft-controls audio").play().then(() => true)');
+      assert.ok(await has('.mic-level[hidden]'));
       await click('.draft-controls .primary');
       await waitFor('.report-content select[aria-label="查看朗读报告"]:not(:disabled)');
       return evaluate('document.querySelector(".report-content select").value');
@@ -192,6 +194,22 @@ async function browser(label, audioFile, run) {
     ws?.close();
     stop(process);
   }
+}
+
+async function checkDiscardDraft(page) {
+  await page.click('.record-main');
+  await page.waitFor('.recorder.capturing');
+  await delay(1300);
+  await page.click('.record-main');
+  await page.waitFor('.discard-draft:not([hidden])');
+  const click = 'document.querySelector(".discard-draft").click()';
+  await page.confirm(click, false);
+  assert.ok(await page.has('.draft-controls:not([hidden]) audio[src]'));
+  await page.confirm(click, true);
+  await page.waitFor('.record-main:focus');
+  assert.equal(await page.evaluate('document.querySelector(".record-time").value'), '00:00');
+  assert.equal(await page.has('.draft-controls audio[src]'), false);
+  assert.ok(await page.has('.discard-draft[hidden]'));
 }
 
 async function checkPhoneLayout(page, width) {
@@ -478,6 +496,7 @@ async function verifyAmbiguousReading() {
           + JSON.stringify(finding.audio_url) + ') && document.querySelector(".word-review audio").currentTime > 0'), 'fresh exact context');
       }
       if (row === retry) assert.match(await page.evaluate('document.querySelector(".retry-summary").textContent'), /重读转写匹配 [1-9]/);
+      await page.click('.integrity-panel > summary');
       const labels = row === first ? [['疑似漏读或词时间偏移，需核听', finding.audio_url]]
         : [['首读', item.first_context_audio_url], ['重读', item.retry_context_audio_url]];
       for (const [label, path] of labels) {
@@ -655,14 +674,25 @@ try {
     await until(() => page.evaluate('(' + currentDemoWord + ') === "aloud"'), 'word highlight at 0.75×');
     await page.evaluate('const picker = document.querySelector(\'.demo-area select[aria-label="示范句段"]\'); picker.selectedIndex = 1; picker.dispatchEvent(new Event("change")); true');
     assert.equal(await page.evaluate(currentDemoWord), '', 'changing the selected sentence clears old demo highlights');
+    await page.evaluate('window.realFetch = fetch; window.fetch = (url, opts) => String(url).endsWith("/demo-track") ? Promise.reject(new Error("offline")) : realFetch(url, opts); true');
+    await page.click('.demo-row .circle-button');
+    await until(() => page.evaluate('document.querySelector(".demo-area .inline-message").textContent.includes("准备失败")'), 'alignment failure hint');
+    assert.ok(await page.evaluate('document.querySelector(".demo-area audio").paused'));
+    await page.evaluate('window.fetch = realFetch; true');
     await page.evaluate('(() => { const request = globalThis.fetch; let release; const gate = new Promise(resolve => { release = resolve; });'
       + ' globalThis.fetch = (path, options) => String(path).endsWith("/demo-track") ? gate.then(() => request(path, options)) : request(path, options);'
       + ' globalThis.releaseTimingRequest = () => { globalThis.fetch = request; release(); }; })()');
+    const demoTop = () => page.evaluate('document.querySelector(".demo-row").getBoundingClientRect().top');
+    const initialTop = await demoTop();
     await page.click('.demo-row .circle-button');
-    await until(() => page.evaluate('document.querySelector(".demo-area audio").currentTime > 0'), 'demo plays while alignment is waiting');
+    await until(() => page.has('.demo-area .inline-message:not(:empty)'), 'delayed loading hint');
+    assert.equal(await demoTop(), initialTop);
+    await delay(2200);
+    assert.ok(await page.evaluate('document.querySelector(".demo-area audio").paused'), 'wait beyond the old timeout');
     assert.equal(await page.evaluate(currentDemoWord), '');
     await page.evaluate('globalThis.releaseTimingRequest()');
     await until(() => page.evaluate('("It helps me notice the words I miss".split(" ")).includes(' + currentDemoWord + ')'), 'matching late word timings');
+    await checkDiscardDraft(page);
     const id = await page.record(10600, true);
     assert.match(await page.evaluate('document.querySelector(".findings").textContent'), /疑似漏读 · aloud/);
     await page.click('.inline-word.needs-review');
@@ -675,6 +705,11 @@ try {
     await page.click('.word-review .next-review');
     assert.doesNotMatch(await page.evaluate('document.querySelector(".word-review strong").textContent'), /aloud/);
     await page.click('.word-review .icon-button');
+    assert.equal(await page.has('.integrity-panel[open]'), false);
+    await page.waitFor('.acoustic-panel .correction-title');
+    await page.waitFor('.feedback .retry-actions');
+    await page.click('.integrity-panel > summary');
+    await page.waitFor('.integrity-panel[open] .findings .finding');
     await page.click('.findings .finding .icon-button');
     await until(() => page.evaluate('document.querySelector(".clip-player").currentTime > 0'), 'omission excerpt playback');
     await page.click('.findings .dispute');
@@ -713,10 +748,12 @@ try {
     await page.click('.today-retry');
     await page.waitFor('.retry-actions select:focus');
     await page.waitFor('.findings .finding .slim');
+    await page.click('.integrity-panel > summary');
     await page.click('.findings .finding .slim');
     await page.waitFor('.target-bar:not([hidden])');
     const retryId = await page.record(6900, false);
     const report = await (await fetch(base + '/api/attempts/' + retryId)).json();
+    assert.equal(await page.has('.integrity-panel[open]'), false);
     assert.equal(report.first_attempt_id, first.id);
     assert.equal(report.retry_segment_id, 0);
     assert.equal(await page.evaluate('new URLSearchParams(location.hash.split("?")[1]).get("attempt")'), retryId);
@@ -899,7 +936,9 @@ try {
     assert.match(await page.evaluate(queue + '.options[0].textContent'), /After class, I read aloud/);
     await page.click('.demo-row .circle-button');
     await until(() => page.evaluate(playingSentence(sentences[0].id)), 'British demo of full sentence');
+    assert.ok(await page.evaluate(demo + '.src.includes("continuous=true")'));
     await until(() => page.evaluate(playingSentence(sentences[1].id)), 'automatic paragraph continuation');
+    assert.ok(await page.evaluate('!' + demo + '.src.includes("continuous=true")'));
     await until(() => page.evaluate(demo + '.ended'), 'end of selected paragraph');
     await page.click('.demo-scope[value="article"]');
     assert.equal(await page.evaluate(queue + '.options.length'), 3);
@@ -914,6 +953,20 @@ try {
     await until(() => page.evaluate(demo + '.currentTime > 0 && ' + demo + '.src.includes("/words/' + word.id + '/demo?voice=british")'
       + ' && globalThis.CSS.highlights.get("speakai-demo-word")?.values().next().value?.toString() === "class"'), 'standalone British word and highlight');
 
+    await selectDemo('示范播放速度', '1.25');
+    const fontSize = () => page.evaluate('parseFloat(getComputedStyle(document.querySelector(".reading-text")).fontSize)');
+    const beforeSize = await fontSize();
+    await page.click('.font-up');
+    assert.equal(await fontSize(), beforeSize + 2);
+    await page.click('.focus-toggle');
+    assert.ok(await page.evaluate('[".rail", ".feedback"].every(s => !document.querySelector(s).offsetWidth) && document.querySelector(".recorder").offsetWidth > 0'));
+    await page.click('.focus-toggle');
+    assert.ok(await page.evaluate('document.querySelector(".feedback").offsetWidth > 0'));
+    await page.click('.wordmark[href="#home"]');
+    await page.waitFor('.resume-demo');
+    await page.click('.resume-demo');
+    await page.waitFor('.demo-scope[value="word"][aria-pressed="true"]');
+    assert.equal(await page.evaluate('document.querySelector(`select[aria-label="示范单词"]`).value'), String(word.id));
     const layouts = [];
     for (const [width, height] of [[1440, 900], [1280, 800], [768, 900], [390, 844]]) {
       await page.viewport(width, height);
@@ -951,6 +1004,11 @@ try {
     await page.evaluate('location.hash = ' + JSON.stringify('#training?article=' + (await long.json()).article_id));
     await page.waitFor('.record-main:disabled');
     assert.match(await page.evaluate('document.querySelector(".recorder").textContent'), /超过 500/);
+    assert.ok(await page.has('.demo-scope[value="word"][aria-pressed="true"]'));
+    for (const [label, value] of [['示范口音', 'british'], ['示范播放速度', '1.25']]) {
+      assert.equal(await page.evaluate('document.querySelector(' + JSON.stringify('select[aria-label="' + label + '"]') + ').value'), value);
+    }
+    await page.click('.demo-scope[value="sentence"]');
     await page.evaluate('(() => { const picker = document.querySelector(\'.demo-area select[aria-label="示范句段"]\');'
       + ' picker.selectedIndex = picker.options.length - 1; picker.dispatchEvent(new Event("change")); })()');
     await page.click('.demo-row .circle-button');

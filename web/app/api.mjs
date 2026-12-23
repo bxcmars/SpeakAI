@@ -11,9 +11,12 @@ async function request(path, options) {
 const articlePath = id => '/api/articles/' + encodeURIComponent(id);
 const attemptPath = id => '/api/attempts/' + encodeURIComponent(id);
 
+export const clearHistory = ids => save('/api/learning-activity', ids, 'DELETE');
 export const getActivity = () => request('/api/learning-activity');
 export const listArticles = () => request('/api/articles');
-export const listDeletedArticles = () => request('/api/articles?deleted=true');
+export const listDeletedArticles = (history = false) =>
+  request('/api/articles?deleted=true' + (history ? '&include_history=true' : ''));
+export const purgeArticles = (ids, all) => save('/api/article-trash?all_deleted=' + all, ids, 'DELETE');
 export const getArticle = (id, version) => request(articlePath(id) + (version == null ? '' : '?version_id=' + encodeURIComponent(version)));
 export const getAttempt = id => request(attemptPath(id));
 export const getRetries = id => request(attemptPath(id) + '/retries');
@@ -72,9 +75,30 @@ export function getDemoTrack(article, segment, { signal, timings = true, voice =
   return request(demoSegmentPath(article, segment) + '-track' + voiceQuery(voice, timings), { signal });
 }
 
-export function submitRecording(file, target) {
+export function submitRecording(file, target, onStage) {
   return uploadRecording(file, target, async (path, options) => {
-    const response = await fetch(path, options);
+    const token = globalThis.crypto?.randomUUID?.();
+    const controller = new AbortController();
+    let timer;
+    async function poll() {
+      try {
+        const response = await fetch('/api/reading-progress/' + token, { signal: controller.signal });
+        const { stage } = await response.json();
+        if (!controller.signal.aborted && stage) onStage(stage);
+      } catch { /* A missing progress response must not interrupt the upload. */ }
+      if (!controller.signal.aborted) timer = setTimeout(poll, 300);
+    }
+    let response;
+    try {
+      if (token && onStage) {
+        options.headers = { 'X-Reading-Token': token };
+        timer = setTimeout(poll, 100);
+      }
+      response = await fetch(path, options);
+    } finally {
+      clearTimeout(timer);
+      controller.abort();
+    }
     if (response.status === 503) throw new Error('本机语音评测尚未就绪。请检查本机语音资源和运行环境，再提交当前录音。');
     if (response.status >= 500) throw new Error('暂时无法分析这段录音，录音仍可试听，请重试。');
     return response;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { learningSummary } from '../web/app/activity.mjs';
+import { learningSummary, nextReview } from '../web/app/activity.mjs';
 import { listeningRanges, practiceCue, retrySummary, targets, phoneLesson } from '../web/app/practice.mjs';
 import { countReadingTokens, dailyDurations, findRetrySegment, parseRoute, partitionText, readingParts, routeFor } from '../web/app/model.mjs';
 
@@ -134,4 +134,19 @@ test('all 39 dictionary targets have distinct examples and explained contrasting
   assert.equal(phoneLesson('TH').ipa, 'θ');
   assert.equal(phoneLesson('DH').ipa, 'ð');
   assert.equal(phoneLesson('NG').ipa, 'ŋ');
+});
+
+test('daily review respects focus, skipped segments, matched retries and manual mastery', () => {
+  const item = segment_id => ({ attempt_id: 'a', segment_id });
+  const tasks = [{ ...item(1), skipped: true }];
+  const words = [
+    { word: 'a', status: 'mastered', examples: [item(0)] },
+    { word: 'b', status: 'review', examples: [item(2)] },
+    { word: 'c', status: 'focus', examples: [item(1), { ...item(3), change: 'matched' }, item(4)] },
+  ];
+  assert.equal(nextReview({ words, tasks }).example.segment_id, 4);
+  words[2].status = 'mastered';
+  assert.equal(nextReview({ words, tasks }).word, 'b');
+  words[1].status = 'mastered';
+  assert.equal(nextReview({ words, tasks }), null);
 });

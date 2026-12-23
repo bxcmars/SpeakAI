@@ -1,3 +1,4 @@
+import { lastDemo } from './activity.mjs';
 import { demoUrl, getArticle, getAttempt, getDemoTrack, getRetries, listArticles, wordDemoUrl } from './api.mjs';
 import { addLesson, reviewControl } from './coach.mjs';
 import { listeningRanges, retrySummary } from './practice.mjs';
@@ -6,7 +7,6 @@ import { countReadingTokens, findRetrySegment, formatDate, readingParts, routeFo
 import { clockText, makeRecorder } from './recorder.mjs';
 import { button, el, icon, iconButton, link, panel, select, statusBox } from './ui.mjs';
 
-const DEMO_TIMING_WAIT_MS = 2000;
 
 const pauseLabels = { between_sentences: '句间停顿', within_sentence: '句内停顿', unclassified: '停顿' };
 const retryLabels = { matched: '重读转写已匹配', suspected_omission: '重读仍提示疑似漏读', unconfirmed: '重读结果未确认' };
@@ -87,8 +87,9 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   const demoHighlightKey = 'speakai-demo-word';
   let demoTrack;
   let demoRequest;
-  let demoNext;
+  const upcoming = new Map();
   let demoLoading = false;
+  let demoHintTimer;
   let demoFocused = false;
   let demoPlaying = false;
   let demoQueue = [];
@@ -126,6 +127,45 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   const body = el('div', 'reading-text');
   body.lang = 'en';
 
+  function preference(key, choices, fallback) {
+    try {
+      const value = localStorage.getItem('speakai.reader.' + key);
+      if (choices.includes(value)) return value;
+    } catch { /* Private browsing can disable storage. */ }
+    return fallback;
+  }
+  function remember(key, value) {
+    try { localStorage.setItem('speakai.reader.' + key, value); } catch { /* Keep session controls usable. */ }
+  }
+  const tools = el('div', 'reader-tools');
+  const smaller = button('A−', null, 'font-down');
+  const larger = button('A+', null, 'font-up');
+  smaller.setAttribute('aria-label', '缩小正文字号');
+  larger.setAttribute('aria-label', '放大正文字号');
+  const focusToggle = button('专注模式', null, 'focus-toggle');
+  tools.append(smaller, larger, focusToggle);
+  let size = Number(preference('size', ['-2', '0', '2', '4', '6', '8'], '0'));
+  function resizeText(delta) {
+    size = Math.min(8, Math.max(-2, size + delta));
+    body.style.setProperty('--reader-offset', size + 'px');
+    smaller.disabled = size === -2;
+    larger.disabled = size === 8;
+    if (delta) remember('size', size);
+  }
+  resizeText(0);
+  smaller.onclick = () => resizeText(-2);
+  larger.onclick = () => resizeText(2);
+  function setFocusMode(enabled) {
+    layout.classList.toggle('reading-focus', enabled);
+    focusToggle.setAttribute('aria-pressed', String(enabled));
+    focusToggle.textContent = enabled ? '退出专注' : '专注模式';
+  }
+  setFocusMode(false);
+  focusToggle.onclick = () => setFocusMode(!layout.classList.contains('reading-focus'));
+  layout.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.defaultPrevented && layout.classList.contains('reading-focus')) setFocusMode(false);
+  });
+
   const demoArea = el('div', 'demo-area');
   const demoAudio = el('audio');
   demoAudio.preload = 'none';
@@ -142,7 +182,9 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   const speed = select('示范播放速度', [['0.75', '0.75×'], ['1', '1.0×'], ['1.25', '1.25×'], ['1.5', '1.5×']]);
   speed.value = '1';
   const demoPicker = el('div', 'demo-picker');
-  let scope = 'sentence';
+  const scopeOptions = ['word', 'sentence', 'paragraph', 'article'];
+  let preferredScope = preference('scope', scopeOptions, 'sentence');
+  let scope = preferredScope;
   const scopes = el('div', 'demo-scopes');
   scopes.setAttribute('role', 'group');
   scopes.setAttribute('aria-label', '示范范围');
@@ -150,6 +192,8 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     const choice = button(label, null, 'demo-scope');
     choice.value = key;
     choice.onclick = () => {
+      preferredScope = key;
+      remember('scope', key);
       if (scope === key) return;
       scope = key;
       changeDemo();
@@ -157,6 +201,10 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     scopes.append(choice);
   }
   const voiceSelect = select('示范口音', [['american', '美式英语'], ['british', '英式英语']]);
+  for (const [key, control] of [['voice', voiceSelect], ['speed', speed]]) {
+    control.value = preference(key, Array.from(control.options, option => option.value), control.value);
+    control.addEventListener('change', () => remember(key, control.value));
+  }
   const caption = el('span', 'demo-caption', '示范读音');
   caption.prepend(icon('headphones'));
   demoPicker.append(caption, scopes, voiceSelect);
@@ -209,12 +257,19 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   const reviewButtons = el('div', 'review-buttons');
   const closeReview = iconButton('关闭核听', 'close');
   review.append(reviewText, closeReview, reviewButtons);
-  reader.append(readerHeading, targetBar, body, tip, review, demoArea);
+  const toolbar = el('div', 'reading-toolbar');
+  toolbar.append(tip, tools);
+  reader.append(readerHeading, targetBar, body, toolbar, review, demoArea);
 
   const overview = panel('评测结果', 'target');
   const reports = el('div', 'report-content');
   overview.append(reports);
-  const evidence = panel('待改进内容', 'volume');
+  const evidence = el('details', 'panel integrity-panel');
+  const integrityTitle = el('summary', '', '朗读完整性检查');
+  evidence.append(integrityTitle);
+  const practice = panel('专项训练', 'target');
+  const exercises = el('div', 'report-content');
+  practice.append(exercises);
   const findings = el('div', 'findings');
   const clip = el('audio', 'audio clip-player');
   clip.controls = true;
@@ -224,7 +279,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   const clipStatus = el('p', 'inline-message');
   clipStatus.setAttribute('role', 'status');
   evidence.append(findings, clipStatus, clip);
-  aside.append(overview, evidence);
+  aside.append(overview);
   left.append(reader);
   workspace.append(left, aside);
   main.replaceChildren(workspace);
@@ -413,6 +468,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     activeWord?.removeAttribute('aria-current');
     activeWord = node;
     activeWord?.setAttribute('aria-current', 'true');
+    syncSentence(node && textRanges.find(range => range.node === node));
     if (node) reveal(node);
   }
 
@@ -453,7 +509,12 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     scrubber.value = hasDuration ? demoAudio.currentTime : 0;
     scrubber.disabled = !hasDuration || recorder?.capturing();
     const item = demoQueue[demoIndex];
-    const activeSegment = retryTarget ?? (playing && !(demoHighlights && item?.kind === 'word') ? item : null);
+    if (!activeWord) syncSentence(playing ? item : null);
+  }
+
+  function syncSentence(part) {
+    const activeSegment = part && (sentences.find(sentence =>
+      sentence.start <= part.start && part.start < sentence.end) ?? part);
     if (highlightedSegment !== activeSegment) {
       for (const { node, start, end } of textRanges) {
         node.classList.toggle('sentence-active', Boolean(activeSegment && start < activeSegment.end && end > activeSegment.start));
@@ -478,7 +539,14 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       const range = document.createRange();
       range.setStart(first.node.firstChild, characters.slice(first.start, start).join('').length);
       range.setEnd(last.node.firstChild, characters.slice(last.start, end).join('').length);
-      demoWordRanges.push({ word, range });
+      const previous = demoWordRanges.at(-1);
+      // Bridge tiny gaps in the visual cue only, never across missing words.
+      if (previous && word.start_seconds - previous.until <= 0.12 &&
+          previous.until < word.start_seconds &&
+          !/[a-z]/i.test(demoTrack.segment.text.slice(previous.word.end_offset, word.start_offset))) {
+        previous.until = word.start_seconds;
+      }
+      demoWordRanges.push({ word, range, until: word.end_seconds });
     }
   }
 
@@ -487,7 +555,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     if (!demoHighlights) return;
     const time = demoAudio.currentTime;
     const active = demoFocused && !demoAudio.ended &&
-      demoWordRanges.find(({ word }) => word.start_seconds <= time && time < word.end_seconds);
+      demoWordRanges.find(({ word, until }) => word.start_seconds <= time && time < until);
     if (active !== demoWord) {
       if (active) {
         demoHighlights.set(demoHighlightKey, new Highlight(active.range));
@@ -501,28 +569,46 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     if (demoFocused && !demoAudio.paused && !demoAudio.ended) demoFrame = requestAnimationFrame(syncDemoWord);
   }
 
-  function clearDemoFocus() {
+  function prefetchDemo(count = 2) {
+    const voice = voiceSelect.value;
+    for (const segment of demoQueue.slice(demoIndex + 1, demoIndex + 1 + count)) {
+      if (upcoming.has(segment)) continue;
+      const pending = new AbortController();
+      const { signal } = pending;
+      const source = getDemoTrack(article, segment, { signal, timings: false, voice }).catch(() => null);
+      const timings = demoHighlights && source.then(result => result && !signal.aborted
+        ? getDemoTrack(article, segment, { signal, voice }).catch(() => null) : null);
+      upcoming.set(segment, { pending, source, timings });
+    }
+  }
+
+  function clearDemoFocus(keepQueue = false) {
     demoRequest?.abort();
     demoRequest = null;
-    demoNext?.pending.abort();
-    demoNext = null;
+    if (!keepQueue) {
+      for (const item of upcoming.values()) item.pending.abort();
+      upcoming.clear();
+    }
     demoLoading = false;
-    if (demoTrack?.waiting) demoTrack = null;
     demoFocused = false;
     demoPlaying = false;
-    demoMessage.textContent = '';
+    setDemoHint('');
     syncDemo();
     syncDemoWord();
     updateActions();
   }
 
-  function showDemoHint(track) {
-    if (demoTrack !== track || !demoFocused) return;
-    demoMessage.textContent = track.words.length ? '' : track.waiting
-      ? '正在准备逐词高亮。' : '本句段使用整句高亮。';
+  function setDemoHint(text, delayed = false) {
+    clearTimeout(demoHintTimer);
+    demoMessage.textContent = delayed ? '' : text;
+    if (delayed) {
+      demoHintTimer = setTimeout(() => {
+        if (demoPlaying && root.isConnected) demoMessage.textContent = text;
+      }, 300);
+    }
   }
 
-  async function prepareDemo(segment, waitForTiming, preloaded) {
+  async function prepareDemo(segment, preloaded) {
     const pending = new AbortController();
     const { signal } = pending;
     if (preloaded) signal.addEventListener('abort', () => preloaded.pending.abort(), { once: true });
@@ -532,32 +618,38 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     updateActions();
     try {
       const isWord = segment.kind === 'word';
-      const readTrack = timings => getDemoTrack(article, segment, { signal, timings, voice }).catch(() => null);
-      const timings = demoHighlights && !isWord ? readTrack(true) : null;
-      const source = preloaded ? await preloaded.source : timings ? await readTrack(false) : null;
+      if (!demoHighlights) {
+        clearDemoFocus();
+        setDemoHint('浏览器不支持逐词高亮，请使用新版 Edge。');
+        return;
+      }
+      prefetchDemo(1);
+      const aligned = isWord ? null : await (preloaded?.timings ??
+        getDemoTrack(article, segment, { signal, voice }).catch(() => null));
+      const source = preloaded ? await preloaded.source : aligned;
       if (signal.aborted || !root.isConnected) return;
       const words = isWord ? [{ start_offset: 0, end_offset: segment.end - segment.start,
-        start_seconds: 0, end_seconds: Infinity }] : [];
-      const track = { segment, words, waiting: Boolean(timings && source) };
-      demoTrack = track;
-      mapDemoWords();
-      demoAudio.src = isWord ? wordDemoUrl(article, segment, voice) : source?.audio_url ?? demoUrl(article, segment, voice);
-      if (track.waiting) {
-        const aligned = timings.then(result => {
-          if (signal.aborted || demoTrack !== track) return;
-          track.waiting = false;
-          if (result?.audio_url === source.audio_url && Array.isArray(result.words)) track.words = result.words;
-          mapDemoWords();
-          syncDemoWord();
-          showDemoHint(track);
-        });
-        if (waitForTiming) {
-          let timer;
-          try { await Promise.race([aligned, new Promise(resolve => { timer = setTimeout(resolve, DEMO_TIMING_WAIT_MS); })]); }
-          finally { clearTimeout(timer); }
-        }
+        start_seconds: 0, end_seconds: Infinity }] : aligned?.words;
+      function unavailable() {
+        resetDemoTrack();
+        setDemoHint('逐词高亮准备失败，已停止播放。请点击播放重试。');
       }
-      return signal.aborted ? undefined : track;
+      if (!isWord && (!aligned?.audio_url || aligned.audio_url !== source?.audio_url ||
+          !Array.isArray(words) || !words.length || words.some(word =>
+            !Number.isFinite(word?.start_seconds) || !Number.isFinite(word.end_seconds) ||
+            word.start_seconds < 0 || word.end_seconds <= word.start_seconds ||
+            !Number.isInteger(word.start_offset) || !Number.isInteger(word.end_offset) ||
+            word.start_offset < 0 || word.end_offset > segment.end - segment.start))) return unavailable();
+      demoTrack = { segment, words };
+      mapDemoWords();
+      if (demoWordRanges.length !== words.length) return unavailable();
+      let url = isWord ? wordDemoUrl(article, segment, voice) : aligned.audio_url;
+      const nextSegment = demoQueue[demoIndex + 1];
+      if (!isWord && nextSegment && paragraphs.some(p => p.start <= segment.start && nextSegment.end <= p.end)) {
+        url += '&continuous=true';
+      }
+      demoAudio.src = url;
+      return demoTrack;
     } finally {
       if (demoRequest === pending) {
         demoLoading = false;
@@ -566,28 +658,29 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     }
   }
 
-  async function startDemo(waitForTiming = true, preloaded = null) {
+  async function startDemo(preloaded = null) {
     const segment = demoQueue[demoIndex];
     if (!segment || recorder?.capturing()) return;
     stopPlayback(demoAudio);
     demoPlaying = true;
     syncDemo();
-    demoMessage.textContent = '正在准备示范…';
-    const track = demoTrack?.segment === segment ? demoTrack : await prepareDemo(segment, waitForTiming, preloaded);
+    setDemoHint('正在准备逐词高亮…', true);
+    const track = demoTrack?.segment === segment ? demoTrack : await prepareDemo(segment, preloaded);
     if (!track || !demoPlaying) return;
     demoFocused = true;
     demoAudio.playbackRate = Number(speed.value);
     try {
       await demoAudio.play();
       if (demoTrack !== track || !demoPlaying) return;
-      showDemoHint(track);
-      const next = demoQueue[demoIndex + 1];
-      if (next && !demoNext) {
-        const pending = new AbortController();
-        const source = getDemoTrack(article, next, { signal: pending.signal, timings: false, voice: voiceSelect.value })
-          .catch(() => null);
-        demoNext = { segment: next, pending, source };
+      setDemoHint('');
+      if (!retryTarget) {
+        const unit = scope === 'word' ? '词' : scope === 'sentence' ? '句段' : '句';
+        const position = scope === 'word' ? wordSelect.selectedIndex : scope === 'sentence'
+          ? sentenceSelect.selectedIndex : sentences.indexOf(segment);
+        remember('position', JSON.stringify({ article: article.article_id, version: article.version_id,
+          scope, paragraph: paragraphSelect.value, id: segment.id, label: '第 ' + (position + 1) + ' ' + unit }));
       }
+      prefetchDemo();
     } catch (error) {
       if (demoTrack !== track || !demoPlaying) return;
       clearDemoFocus();
@@ -603,6 +696,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     if (demoPlaying) {
       if (demoLoading) clearDemoFocus();
       demoPlaying = false;
+      setDemoHint('');
       demoAudio.pause();
       syncDemo();
       return;
@@ -611,8 +705,8 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     startDemo();
   }
 
-  function resetDemoTrack() {
-    clearDemoFocus();
+  function resetDemoTrack(keepQueue = false) {
+    clearDemoFocus(keepQueue);
     demoTrack = null;
     demoWordRanges = [];
     demoAudio.pause();
@@ -623,13 +717,13 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   function moveDemo(index, automatic = false) {
     if (index < 0 || index >= demoQueue.length || index === demoIndex) return;
     const resume = demoPlaying;
-    const preloaded = automatic && demoNext?.segment === demoQueue[index] ? demoNext : null;
-    if (preloaded) demoNext = null;
-    resetDemoTrack();
+    const preloaded = upcoming.get(demoQueue[index]);
+    if (resume) upcoming.delete(demoQueue[index]);
+    resetDemoTrack(automatic);
     demoIndex = index;
     queueSelect.value = String(demoQueue[index].id);
     syncSteps();
-    if (resume) startDemo(!automatic, preloaded);
+    if (resume) startDemo(preloaded);
   }
 
   function changeDemo(segment = selectedSegment) {
@@ -705,6 +799,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     if (demoIndex + 1 < demoQueue.length) moveDemo(demoIndex + 1, true);
     else {
       demoPlaying = false;
+      setDemoHint('');
       syncDemo();
     }
   });
@@ -761,6 +856,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   function setTarget(segment, focus = true) {
     dismissReview();
     retryTarget = segment;
+    if (!segment) scope = preferredScope;
     if (retryChoice) retryChoice.value = segment ? retryChoiceValue(segment) : '';
     readingTokens = countReadingTokens(article.segments, retryTarget);
     changeDemo(segment ?? selectedSegment);
@@ -771,13 +867,13 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   }
   leaveRetry.addEventListener('click', () => setTarget(null));
 
-  function evidenceRow(label, description, audioUrl, onRetry) {
+  function evidenceRow(label, description, audioUrl, onRetry, host = evidence) {
     const row = el('div', 'finding');
     const top = el('div', 'finding-top');
     top.append(el('strong', '', label));
     if (audioUrl) {
       const play = iconButton('回听 ' + label, 'volume');
-      play.addEventListener('click', () => playClip(audioUrl, '回听 ' + label));
+      play.addEventListener('click', () => playClip(audioUrl, '回听 ' + label, undefined, host));
       top.append(play);
     }
     row.append(top);
@@ -835,10 +931,13 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     clipStatus.textContent = '';
     reports.replaceChildren();
     findings.replaceChildren();
+    exercises.replaceChildren();
+    practice.remove();
+    evidence.remove();
+    evidence.open = false;
     actions.length = 0;
     if (!activeReport) {
-      reports.append(statusBox('完成一次朗读后查看结果', '提交录音即可回听原声、查看疑似朗读问题和停顿。', 'mic'));
-      findings.append(el('p', 'muted', '可先听示范读音，再开始录音。'));
+      reports.append(statusBox('完成一次朗读后查看结果', '提交后可回听原声、查看发音表现，选一句重读练习。', 'mic'));
       paintText();
       return;
     }
@@ -887,7 +986,8 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     const transcription = el('p', '', activeReport.transcript || '这段录音没有可显示的识别文本。');
     transcription.lang = 'en';
     transcript.append(transcription);
-    reports.append(reportSelect, metrics, player, playbackMessage, transcript);
+    reports.append(reportSelect, player, playbackMessage);
+    findings.append(metrics, transcript);
 
     retryChoice = select('重读范围', [['', '选择完整句或句段']]);
     for (const [label, targets] of [['完整句', sentences], ['按标点分段', article.retry_segments]]) {
@@ -912,12 +1012,12 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     const actionBox = el('div', 'retry-actions');
     actionBox.append(retryChoice, retryJump);
     if (!article.deleted) {
-      if (!isRetry) reports.append(el('p', 'muted', '想再练一句？选择下方重读范围，点击“开始重读”，录音后提交即可对照首读。'));
-      reports.append(actionBox);
+      exercises.append(el('p', 'muted', '选一句重读，提交后与首读对照。'), actionBox,
+        link('进入专项训练', routeFor('records', { view: 'practice', attempt: first.attempt_id }), 'target', 'button secondary slim'));
     }
 
     if (!activeReport.findings?.length) findings.append(el('p', 'muted', '本次转写没有标出疑似朗读问题。'));
-    else findings.append(el('p', 'muted', '这些提示来自转写对齐，请回听原声核对。'));
+    else findings.append(el('p', 'muted', '漏读、替换、增读、重复均为转写提示，请回听核对，不计入发音分。'));
 
     const report = activeReport;
     const reviewCount = el('p', 'review-note');
@@ -963,19 +1063,24 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     }
 
     const analysis = activeReport.pause_analysis;
-    for (const pause of analysis?.pauses ?? []) {
-      findings.append(evidenceRow(pauseLabels[pause.kind] ?? '停顿',
-        pause.start_seconds.toFixed(2) + '–' + pause.end_seconds.toFixed(2) + ' 秒 · 持续 ' + pause.duration_seconds.toFixed(2) + ' 秒',
-        pause.audio_url));
+    if (analysis?.pauses?.length) {
+      const details = el('details', 'transcript pause-details');
+      details.append(el('summary', '', '停顿记录 · ' + analysis.pauses.length + ' 处'),
+        el('p', '', '换句时短暂停顿很自然。这里记录停顿时间，供回听参考。'));
+      for (const pause of analysis.pauses) {
+        details.append(evidenceRow(pauseLabels[pause.kind] ?? '停顿',
+          pause.start_seconds.toFixed(2) + '–' + pause.end_seconds.toFixed(2) + ' 秒 · 持续 ' + pause.duration_seconds.toFixed(2) + ' 秒',
+          pause.audio_url, undefined, details));
+      }
+      reports.append(details);
     }
-    if (analysis?.status === 'unavailable') findings.append(el('p', 'muted', '本次停顿分析暂不可用。'));
-    if (analysis?.status === 'no_reliable_speech') findings.append(el('p', 'muted', '可用于停顿分析的语音不足。'));
-    if (analysis?.status === 'measured' && !analysis.pauses.length) findings.append(el('p', 'muted', '未检出符合报告条件的内部停顿。'));
+    if (analysis?.status === 'unavailable') reports.append(el('p', 'muted', '本次停顿分析暂不可用。'));
+    if (analysis?.status === 'no_reliable_speech') reports.append(el('p', 'muted', '可用于停顿分析的语音不足。'));
     const summary = retrySummary(first, activeReport);
     if (summary) {
-      reports.append(el('p', 'retry-summary', '原始识别对照 · ' + summary));
+      findings.append(el('p', 'retry-summary', '原始识别对照 · ' + summary));
       if (first.findings?.some(f => f.user_disputed) || activeReport.findings?.some(f => f.user_disputed)) {
-        reports.append(el('p', 'muted', '对照保留原始转写结果，包含手动标记的误识别。请以回听为准。'));
+        findings.append(el('p', 'muted', '对照保留原始转写结果，包含手动标记的误识别。请以回听为准。'));
       }
     }
     for (const comparison of summary ? activeReport.comparison : []) {
@@ -999,6 +1104,8 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     acoustic = acousticPanel(activeReport, (url, label) => playClip(url, label, undefined, acoustic.section),
       { singleSentence: sentences.length === 1, coach });
     aside.append(acoustic.section);
+    if (!article.deleted) aside.append(practice);
+    aside.append(evidence);
     paintText();
     if (markers.length) {
       const locate = button('在原文核听', 'target', 'button secondary slim locate-review');
@@ -1006,7 +1113,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
         markers[0].focus();
         markers[0].click();
       });
-      reports.append(locate);
+      findings.insertBefore(locate, transcript);
     }
   }
 
@@ -1016,11 +1123,12 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       if (retryTarget.kind === 'sentence') return { firstAttemptId: first.attempt_id, sentenceId: retryTarget.id };
       return { firstAttemptId: first.attempt_id, retrySegmentId: retryTarget.id };
     },
-    blockMessage: () => article.deleted ? '这篇文章已移到「已删除」。恢复文章后即可继续练习。'
+    blockMessage: () => article.purged ? '文章已彻底删除，仅保留历史报告和原声。' : article.deleted ? '这篇文章已移到「已删除」。恢复文章后即可继续练习。'
       : readingTokens === 0 ? '这个范围没有可评测的词或数字。' : readingTokens > 500
       ? '这个范围超过 500 个词或数字。请先在文章库将所需部分另存为短文。' : '',
     onChange: updateActions, stopPlayback,
     onSaved(report) {
+      setFocusMode(false);
       if (report.scope === 'article') { first = report; retries = []; }
       else retries.push(report);
       activeReport = report;
@@ -1035,7 +1143,16 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     close() { acoustic?.close(); stopPlayback(); cancelAnimationFrame(frame); recorder.close(); },
   });
   setMode('follow');
+  const saved = route.action === 'listen' && !retryTarget ? lastDemo() : null;
+  const resume = saved?.article === article.article_id && saved.version === article.version_id && scopeOptions.includes(saved.scope);
+  if (resume) {
+    scope = saved.scope;
+    if (scope === 'sentence') selectedSegment = article.retry_segments.find(s => s.id === saved.id) ?? selectedSegment;
+    if (scope === 'word' && demoWords.some(w => w.id === saved.id)) wordSelect.value = String(saved.id);
+    if (scope === 'paragraph' && paragraphs.some(p => String(p.id) === saved.paragraph)) paragraphSelect.value = saved.paragraph;
+  }
   changeDemo(selectedSegment);
+  if (resume) moveDemo(demoQueue.findIndex(part => part.id === saved.id));
   renderReport();
   if (route.action === 'record') {
     recorder.panel.scrollIntoView({ block: 'center' });
