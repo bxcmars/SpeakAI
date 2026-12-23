@@ -708,11 +708,22 @@ dialog::backdrop { background: rgb(28 26 48 / 40%); }
 .r003 { display:grid; gap:10px; padding:14px; border-radius:14px; background:#f5f3ff; border:1px solid #ded8fb; }
 .r003-bar,.r003-bar label { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
 .r003-bar { position:relative; }
-.r003-bar label { margin-left:auto; font-size:14px; cursor:pointer; }
-.r003-bar input { appearance:none; width:36px; height:21px; padding:3px; border:0; border-radius:20px; background:#77758a; cursor:pointer; margin:0; }
-.r003-bar input::after { content:""; display:block; width:15px; height:15px; border-radius:50%; background:white; }
-.r003-bar input:checked { background:#6146cb; }
-.r003-bar input:checked::after { transform:translateX(15px); }
+.r003-bar label { margin-left:auto; min-height:44px; flex-wrap:nowrap; gap:8px; font-size:14px; cursor:pointer; }
+.r003-bar input[role="switch"] {
+  appearance:none; position:relative; box-sizing:border-box; flex:0 0 40px;
+  width:40px; height:24px; min-height:0; padding:0; margin:0; border:0;
+  border-radius:999px; background:#77758a; cursor:pointer;
+}
+.r003-bar input::after {
+  content:""; position:absolute; top:3px; left:3px; width:18px; height:18px;
+  border-radius:50%; background:white; box-shadow:0 1px 3px #221b4533;
+}
+.r003-bar input[role="switch"]:checked { background:#6146cb; }
+.r003-bar input:checked::after { transform:translateX(16px); }
+.r003-bar input:focus-visible { outline:2px solid #6146cb; outline-offset:3px; }
+@media (prefers-reduced-motion:no-preference) {
+  .r003-bar input::after { transition:transform .16s ease; }
+}
 .r003-info { background:white; border:1px solid #8776c7; color:#554296; border-radius:50%; width:26px; height:26px; font:bold 17px Georgia; padding:0; cursor:help; }
 .r003-tip { display:none; position:absolute; top:calc(100% + 5px); right:0; z-index:5; max-width:310px; background:#2d254a; color:white; font-size:14px; line-height:1.6; border-radius:10px; padding:12px; }
 .r003-info:is(:focus-visible,.open) + .r003-tip { display:block; }
