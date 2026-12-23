@@ -743,7 +743,7 @@ dialog::backdrop { background: rgb(28 26 48 / 40%); }
 .app-confirm .button { min-width:88px; min-height:44px; }
 .app-confirm .confirm-action { background:#bf304c; border-color:#bf304c; color:white; }
 .app-confirm .confirm-action:hover { background:#a3223b; }
-body:has(.app-confirm[open]) { overflow:hidden; }
+:root:has(dialog[open]) { overflow:hidden; scrollbar-gutter:auto; }
 @media (max-width:480px) {
   .app-confirm { padding:16px; }
   .app-confirm .button { flex:1; padding-inline:6px; }
