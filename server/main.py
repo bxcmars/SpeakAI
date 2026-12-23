@@ -488,7 +488,7 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             if token:
                 active_readings.pop(token, None)
         shadow = api.state.shadow
-        if shadow is not None:
+        if shadow is not None and report["scope"] != "selection":
             try:
                 await run_in_threadpool(shadow.submit, attempts.audio_path(report["attempt_id"]), version["body"], report)
             except Exception:
@@ -496,9 +496,20 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         return report
 
     @api.post("/api/attempts", status_code=201)
-    async def create_attempt(request: Request, store: Store) -> dict:
+    async def create_attempt(request: Request, store: Store,
+                             first_kind: Literal["word", "segment", "paragraph"] | None = None,
+                             first_id: int | None = None) -> dict:
         async with _attempt_form(request, "article_id", "version_id") as ((article_id, version_id), file):
             version = await run_in_threadpool(get_article, article_id, store, version_id)
+            if first_kind is not None or first_id is not None:
+                if first_kind == "segment":
+                    target = _get_retry_segment(version, first_id)
+                else:
+                    target = next((s for s in version["segments"]
+                                   if s["kind"] == first_kind and s["id"] == first_id), None)
+                if not target:
+                    raise HTTPException(422, "请重新选择此版本的首读范围。")
+                version = version | {"first_target": target | {"kind": first_kind}}
             return await _save_reading(request, store, version, file)
 
     @lru_cache(maxsize=32)
@@ -521,7 +532,7 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             if report["scope"] == "sentence" and report.get("first_attempt_id"):
                 if first is None:
                     parent = store.get_attempt(report["first_attempt_id"])
-                    if parent and json.loads(parent).get("scope") == "article":
+                    if parent and json.loads(parent).get("scope") in ("article", "selection"):
                         first = _read_report(parent, store)
                 report = report | {"comparison": retry_comparison(first, report) if first else []}
         return report
@@ -569,6 +580,8 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             return {"status": "disabled"}
         report = get_attempt(attempt_id, store)
         version = get_article(report["article_id"], store, report["version_id"])
+        if report["scope"] == "selection":
+            return {"status": "disabled"}
         queue = api.state.learning
         path = queue.directory / f"{report['attempt_id']}.json"
         with reference_lock:
@@ -651,8 +664,8 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
 
     def _get_first_attempt(attempt_id: str, store: Store) -> dict:
         report = get_attempt(attempt_id, store)
-        if report["scope"] != "article":
-            raise HTTPException(409, "请从最初的整篇首读选择要重练的句子。")
+        if report["scope"] not in ("article", "selection"):
+            raise HTTPException(409, "请从首读记录选择要重练的句子。")
         return report
 
     @api.post("/api/attempts/{attempt_id}/retries", status_code=201)
@@ -665,6 +678,9 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
                 retry = SentenceRetry(first, _get_sentence(version, scope_ids[0]))
             else:
                 retry = SentenceRetry(first, _get_retry_segment(version, retry_segment_id), by_punctuation=True)
+            if first["scope"] == "selection" and not (
+                    retry.sentence["start"] < first["end_offset"] and first["start_offset"] < retry.sentence["end"]):
+                raise HTTPException(422, "请选择与本次首读范围重叠的完整句或句段。")
             return await _save_reading(request, store, version, file, retry)
 
     @api.get("/api/attempts/{attempt_id}/retries")

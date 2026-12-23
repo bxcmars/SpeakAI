@@ -146,12 +146,13 @@ function comparisonPanel(records, articles) {
   const section = panel('对比两次首读', 'target');
   const byArticle = new Map();
   for (const reading of records) {
+    if (reading.first_kind) continue;
     if (!byArticle.has(reading.article_id)) byArticle.set(reading.article_id, []);
     byArticle.get(reading.article_id).push(reading);
   }
   const eligible = articles.filter(article => byArticle.get(article.article_id)?.length > 1);
   if (!eligible.length) {
-    section.append(el('p', 'muted', '同一篇文章至少有两次首读时，可在这里对比。'));
+    section.append(el('p', 'muted', '同一篇文章至少有两次全文首读时，可在这里对比。'));
     return section;
   }
   const article = select('对比文章', eligible.map(item => [item.article_id, item.title]));
@@ -369,7 +370,7 @@ export async function showRecords(root, { route, navigate, reload, replaceRoute 
         const glyph = el('span', 'record-icon');
         glyph.append(icon('file'));
         const identity = el('div', 'record-title');
-        identity.append(el('strong', '', item.title), el('span', 'muted', '第 ' + item.version + ' 版 · ' + (showRetries ? '重读' : '整篇首读')
+        identity.append(el('strong', '', item.title), el('span', 'muted', '第 ' + item.version + ' 版 · ' + (showRetries ? '重读' : ({ word: '单词', segment: '句段', paragraph: '段落' }[item.first_kind] ?? '整篇') + '首读')
           + (item.retry_count ? ' · ' + item.retry_count + ' 次重读' : '') + (item.deleted ? ' · 文章已删除' : '')));
         if (item.r003) identity.append(el('strong', 'record-score',
           '正式综合分 ' + item.r003.overall.toFixed(2) + ' · ' + item.r003.engine));

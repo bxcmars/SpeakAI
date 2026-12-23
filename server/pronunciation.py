@@ -474,6 +474,8 @@ def _short_evidence(model, samples, covered, text, report):
 
 
 def _scope_for(report, reference, sample_count=None):
+    if report.get("scope") == "selection":
+        return ARTICLE_SCORE_SCOPE, "selection_not_calibrated"
     if report.get("scope") != "sentence":
         return ARTICLE_SCORE_SCOPE, None
     start, end = report.get("start_offset"), report.get("end_offset")
@@ -516,7 +518,7 @@ def _score_features(totals, pause, sample_count):
 
 
 def _target_count(report, reference):
-    if report.get("scope") == "sentence":
+    if report.get("scope") in ("sentence", "selection"):
         start, end = report.get("start_offset"), report.get("end_offset")
         if type(start) is not int or type(end) is not int or not 0 <= start < end <= len(reference):
             return 0

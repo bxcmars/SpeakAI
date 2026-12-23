@@ -59,7 +59,7 @@ def overview(db, read_report):
             if row["first_attempt_id"]:
                 retries[row["first_attempt_id"]].append(report)
                 continue
-            if report.get("scope") != "article" or not report.get("attempt_id"):
+            if report.get("scope") not in ("article", "selection") or not report.get("attempt_id"):
                 continue
             attempt = report["attempt_id"]
             if attempt in marked:

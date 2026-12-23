@@ -84,6 +84,7 @@ export async function uploadRecording(file, target, send = globalThis.fetch) {
     if (target.retrySegmentId == null) form.set('sentence_id', target.sentenceId);
     else path += `?retry_segment_id=${encodeURIComponent(target.retrySegmentId)}`;
   } else {
+    if (target.firstKind) path += '?' + new URLSearchParams({ first_kind: target.firstKind, first_id: target.firstId });
     form.set('article_id', target.articleId);
     form.set('version_id', target.versionId);
   }

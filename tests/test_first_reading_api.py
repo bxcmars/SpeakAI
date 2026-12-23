@@ -68,6 +68,51 @@ class FirstReadingApiTests(unittest.TestCase):
         self.local = Path(root.name)
         self.database = self.local / "test.sqlite3"
 
+    def test_selected_first_reading(self):
+        factory = "test_first_reading_api:create_asr_test_app"
+        with running_server(self.database, local_directory=self.local, factory=factory) as port:
+            body = "Other words.\n\n" + SAMPLE
+            _, article = request(port, "POST", "/api/articles", {"title": "Reading", "body": body})
+            fields = {k: article[k] for k in ("article_id", "version_id")}
+            for kind, text in (("segment", SAMPLE.split(". ")[0]), ("paragraph", SAMPLE), ("word", "read")):
+                parts = article["retry_segments"] if kind == "segment" else article["segments"]
+                part = next(p for p in parts if p["text"].startswith(text) and
+                            (kind == "segment" or p["kind"] == kind))
+                path = f"/api/attempts?first_kind={kind}&first_id={part['id']}"
+                status, report = post_audio(port, path, fields, recording_fixture(8 if kind == "paragraph" else 4))
+                self.assertEqual(status, 201, report)
+                self.assertEqual(report["scope"], "selection")
+                status, score = request(port, "GET", "/api/attempts/" + report["attempt_id"] + "/r003")
+                self.assertEqual(status, 200)
+                self.assertEqual(score["range"], [part["start"], part["end"]])
+                retries_url = f"/api/attempts/{report['attempt_id']}/retries"
+                unrelated = article["retry_segments"][0]
+                self.assertEqual(post_audio(port, retries_url + f"?retry_segment_id={unrelated['id']}",
+                                            {}, recording_fixture(3))[0], 422)
+                if kind == "word":
+                    sentences = [s for s in article["segments"] if s["kind"] == "sentence"]
+                    self.assertEqual(post_audio(port, retries_url, {"sentence_id": sentences[0]["id"]},
+                                                recording_fixture(3))[0], 422)
+                    status, retry = post_audio(port, retries_url, {"sentence_id": sentences[1]["id"]},
+                                               recording_fixture(3))
+                    self.assertEqual(status, 201, retry)
+                    self.assertEqual(retry["first_attempt_id"], report["attempt_id"])
+                if kind == "segment":
+                    self.assertEqual(score["engine"], "R003.9")
+                    status, retry = post_audio(port, f"/api/attempts/{report['attempt_id']}/retries?retry_segment_id={part['id']}",
+                                               {}, recording_fixture(3))
+                    self.assertEqual(status, 201, retry)
+                    self.assertEqual(retry["first_attempt_id"], report["attempt_id"])
+                self.assertEqual((report["start_offset"], report["end_offset"]), (part["start"], part["end"]))
+                self.assertEqual([f["expected"] for f in report["findings"] if f["kind"] == "suspected_omission"],
+                                 [] if kind == "word" else ["aloud"])
+                self.assertTrue(report["word_timings"])
+                self.assertTrue(all(part["start"] <= w["start_offset"] < w["end_offset"] <= part["end"]
+                                    for w in report["word_timings"]))
+                self.assertEqual(request(port, "GET", "/api/attempts/" + report["attempt_id"]), (200, report))
+            self.assertEqual(post_audio(port, "/api/attempts?first_kind=word&first_id=-1", fields,
+                                        recording_fixture(4))[0], 422)
+
     def test_recording_and_omission_evidence_survive_restart_with_original_version(self):
         with running_server(self.database) as port:
             _, first = request(port, "POST", "/api/articles", {"title": "Reading", "body": SAMPLE})

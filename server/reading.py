@@ -365,7 +365,7 @@ def review_alignment(report, reference, spoken, alignment, wav, reviewer):
 
 def retry_comparison(first, retry):
     """Compare only the same immutable word location. Never use a tie-broken match."""
-    if (first.get("scope") != "article" or retry.get("scope") != "sentence"
+    if (first.get("scope") not in ("article", "selection") or retry.get("scope") != "sentence"
             or first["attempt_id"] != retry.get("first_attempt_id")
             or any(first[key] != retry[key] for key in ("article_id", "version_id"))):
         return []
@@ -413,7 +413,7 @@ class ReadingAttempts:
 
     def review_saved(self, report, version):
         reference = _reference(version)
-        if report["scope"] == "sentence":
+        if report["scope"] in ("sentence", "selection"):
             reference = [w for w in reference if report["start_offset"] <= w.start and w.end <= report["end_offset"]]
         spoken = tuple(Word(**w) for w in report["recognized_words"])
         review_alignment(report, reference, spoken, _trace_alignment(reference, spoken),
@@ -422,8 +422,8 @@ class ReadingAttempts:
     def create(self, store: ArticleStore, version: dict, recording: BinaryIO,
                *, retry: SentenceRetry | None = None, progress=None) -> dict:
         reference = _reference(version)
-        if retry is not None:
-            scope = retry.sentence
+        scope = retry.sentence if retry is not None else version.get("first_target")
+        if scope is not None:
             reference = [word for word in reference if scope["start"] <= word.start and word.end <= scope["end"]]
         if not reference or len(reference) > _MAX_REFERENCE_WORDS:
             raise RecordingError("朗读范围需要包含 1 到 500 个词或数字。")
@@ -467,6 +467,9 @@ class ReadingAttempts:
                 "word_timings": _word_timings(version["body"], reference, result.words, alignment.stable_matches,
                                               duration, url),
             }
+            if retry is None and scope is not None:
+                report.update(scope="selection", first_kind=scope["kind"], first_id=scope["id"],
+                              start_offset=scope["start"], end_offset=scope["end"])
             review_alignment(report, reference, result.words, alignment, staging / "reading.wav", self._reviewer)
             first_attempt_id = None
             if retry is not None:

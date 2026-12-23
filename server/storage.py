@@ -399,6 +399,7 @@ class ArticleStore:
                 SELECT a.rowid AS cursor, a.id AS attempt_id, v.id AS version_id, v.version, v.title,
                        json_extract(a.report, '$.created_at') AS created_at,
                        json_extract(a.report, '$.duration_seconds') AS duration_seconds,
+                       json_extract(a.report, '$.first_kind') AS first_kind,
                        (SELECT COUNT(*) FROM attempt_retries WHERE first_attempt_id = a.id) AS retry_count
                 FROM article_versions v
                 JOIN attempts a ON a.version_id = v.id
@@ -428,6 +429,8 @@ class ArticleStore:
         for row in rows[:_HISTORY_PAGE_SIZE]:
             summary = dict(row)
             summary.pop("cursor")
+            if summary["first_kind"] is None:
+                summary.pop("first_kind")
             if include_retries:
                 summary["retries"] = by_parent.get(summary["attempt_id"], [])
             summaries.append(summary)
