@@ -247,17 +247,14 @@ select { text-overflow: ellipsis; }
 .finding-top { display: flex; align-items: center; justify-content: space-between; gap: 5px; color: #4f43a3; }
 .finding .icon-button { width: 31px; height: 31px; min-height: 31px; color: var(--brand-dark); }
 .clip-player { margin-top: 8px; }
-.acoustic-panel, .acoustic-results { display: grid; gap: 9px; }
+.r003-correction { min-width: 0; overflow-wrap: anywhere; }
+.acoustic-panel, .acoustic-results, .r003-correction { display: grid; gap: 9px; }
 .feedback .acoustic-panel > .panel-title { margin-bottom: 0; }
 .acoustic-panel > .button { justify-self: start; }
 .acoustic-details { color: var(--strong); font-size: 14px; }
 .pause-details .finding, .acoustic-details .finding { margin-top: 7px; }
 .acoustic-details > .button { margin-top: 8px; }
 .acoustic-results:empty { display: none; }
-.score-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); gap: 7px; margin: 0; }
-.score-cell { padding: 8px 10px; border-radius: 9px; background: #f6f4ff; }
-.score-cell dt { color: var(--muted); font-size: 13px; }
-.score-cell dd { margin: 1px 0 0; color: var(--brand-dark); font-weight: 700; }
 
 .records-workspace { padding-top: 23px; }
 .date-tabs { display: flex; align-items: center; gap: 3px; padding: 4px; border-radius: 23px; background: #edecf7; }

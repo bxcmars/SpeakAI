@@ -1,3 +1,5 @@
+import json
+from hashlib import sha256
 from pathlib import Path
 import unittest
 from tempfile import TemporaryDirectory
@@ -8,6 +10,28 @@ from test_first_reading_api import post_recording, recording_fixture
 
 
 class R003Tests(unittest.TestCase):
+    def test_replay_requires_timed_acoustic_cue(self):
+        word = dict(word="read", suggest_replay=True, replay_seconds=[.1, .7])
+        self.assertEqual(r003.replay_cues([word, dict(word, suggest_replay=False),
+                                           dict(word, replay_seconds=[2, 1])]),
+                         [{"word": "read", "seconds": [.1, .7]}])
+
+    def test_legacy_passage_replay_requires_same_recording_text_and_version(self):
+        with TemporaryDirectory() as folder:
+            lab = Path(folder)
+            receipt = lab / "passage34/runs/test/receipt.json"
+            receipt.parent.mkdir(parents=True)
+            word = dict(word="read", suggest_replay=True, replay_seconds=[.1, .7])
+            measurement = dict(model="speakai-en-article-R003.40", acoustic_version="speakai-en-R003.9",
+                               wave_sha256="abc", audio={"seconds": .8}, segments=[dict(word_evidence=[word])])
+            receipt.write_text(json.dumps(dict(article_version="2", measurement=measurement,
+                                               text_sha256=sha256(SAMPLE.encode()).hexdigest())))
+            for path in (receipt, None):
+                self.assertEqual(r003.passage_replay(lab, "abc", SAMPLE, 2, path),
+                                 [{"word": "read", "seconds": [0, .8]}])
+            for args in [("abc", SAMPLE, 3), ("abc", SAMPLE + " more", 2), ("xyz", SAMPLE, 2)]:
+                self.assertIsNone(r003.passage_replay(lab, *args))
+
     def test_api_defaults_to_reference_and_handles_missing_resources(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

@@ -15,6 +15,51 @@ SHORT = "R003.9"
 PASSAGE = "R003.44"
 
 
+def replay_cues(words, duration=None):
+    cues = []
+    for word in words:
+        if not isinstance(word, dict) or word.get("suggest_replay") is not True:
+            continue
+        seconds = word.get("replay_seconds")
+        if not (isinstance(word.get("word"), str) and word["word"].strip()
+                and isinstance(seconds, list) and len(seconds) == 2
+                and all(type(t) in (float, int) for t in seconds)
+                and 0 <= seconds[0] < seconds[1] < float("inf")):
+            continue
+        a, b = seconds
+        if duration is not None:
+            if b > duration:
+                continue
+            # Match the passage reader's contextual word window.
+            a, b = round(max(0, a - .12), 4), round(min(duration, b + .12), 4)
+        cues.append({"word": word["word"], "seconds": [a, b]})
+    return cues
+
+
+def passage_replay(lab, audio_hash, text, version, receipt=None):
+    # Older app scores omitted the receipt path. Only look them up on report
+    # open, never while enumerating history or rerunning the model.
+    runs = lab / "passage34/runs"
+    paths = [Path(receipt)] if receipt else runs.glob("*/receipt.json")
+    text_hash = sha256(text.encode()).hexdigest()
+    for path in paths:
+        try:
+            raw = path.read_bytes()
+            if audio_hash.encode() not in raw:
+                continue
+            record = json.loads(raw)
+            measurement = record["measurement"]
+            if (record["article_version"] == str(version) and record["text_sha256"] == text_hash
+                    and measurement["wave_sha256"] == audio_hash
+                    and measurement["acoustic_version"] == "speakai-en-" + SHORT
+                    and measurement["model"] == "speakai-en-article-R003.40"):
+                words = (w for g in measurement["segments"] for w in g["word_evidence"])
+                return replay_cues(words, measurement["audio"]["seconds"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return None
+
+
 def predict(root, audio, text, engine, version):
     lab = root / "acoustic-research/R003"
     python = root / "cache/E032/venv/Scripts/python.exe"
@@ -34,14 +79,15 @@ def predict(root, audio, text, engine, version):
         if raw.get("model") != "speakai-en-" + SHORT or raw.get("state") != "research_only":
             return {"status": "withheld", "reason": raw.get("reason")}
         score = raw["research_score"]
-        details = {"replay": [{"word": w["word"], "seconds": w["replay_seconds"]}
-                              for w in raw["word_evidence"] if w["suggest_replay"]]}
+        details = {"replay": replay_cues(raw["word_evidence"])}
     else:
         data = raw["estimate"]
         if data["version"] != PASSAGE or data["state"] != "estimated_research_only":
             return {"status": "withheld", "reason": data["state"]}
         score = data["experimental_estimate"]
-        details = {"coverage": [data["scope"]["modeled"], data["scope"]["reference"]],
+        details = {"replay": passage_replay(lab, sha256(audio.read_bytes()).hexdigest(), text,
+                                            version, raw.get("receipt")),
+                   "coverage": [data["scope"]["modeled"], data["scope"]["reference"]],
                    "warnings": data["warnings"], "params": data["params_sha256"],
                    "dimensions": {k: data["dimensions"][k] for k in
                                   ("accuracy", "completion", "fluency", "prosody")}}
@@ -73,7 +119,8 @@ def assessment(root, audio, report, body, official=None, *, history=False):
     try:
         if official is None and not path.exists():
             return meta | {"status": "idle"}
-        key = sha256(audio.read_bytes() + text.encode() + json.dumps(meta).encode()).hexdigest()
+        audio_bytes = audio.read_bytes()
+        key = sha256(audio_bytes + text.encode() + json.dumps(meta).encode()).hexdigest()
         saved = json.loads(path.read_bytes()) if path.exists() else {}
         if not valid_receipt(saved, engine) or saved.get("key") != key or any(
                 saved.get(k) != v for k, v in meta.items() if k != "official_score"):
@@ -85,6 +132,9 @@ def assessment(root, audio, report, body, official=None, *, history=False):
             saved = meta | result | {"key": key}
             if not valid_receipt(saved, engine):
                 return meta | {"status": "withheld"}
+        if not history and engine == PASSAGE and "replay" not in saved:
+            saved["replay"] = passage_replay(root / "acoustic-research/R003",
+                                             sha256(audio_bytes).hexdigest(), text, report["version_id"])
         if official is not None:
             saved["official_score"] = saved["reference_score"] if official else None
             temp = path.with_suffix(".tmp")

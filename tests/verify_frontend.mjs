@@ -373,12 +373,10 @@ async function verifyShortSentenceScoring() {
         + JSON.stringify(analysis.id)), 'selected official short-sentence report');
       await page.waitFor('.acoustic-panel .acoustic-results p');
       const metrics = Object.keys(analysis.result.scores?.basis ?? {});
-      assert.equal(await page.has('.acoustic-panel .radar-chart'), metrics.filter(axis => axis !== 'overall').length >= 3);
-      if (metrics.length) {
-        assert.equal(await page.evaluate('document.querySelectorAll(".acoustic-results .score-cell").length'), metrics.length);
-      } else {
-        assert.equal(await page.has('.acoustic-panel .score-grid'), false);
-        assert.match(await page.evaluate('document.querySelector(".acoustic-panel").textContent'), /评分|分数/);
+      assert.equal(await page.has('.acoustic-results .radar-chart, .acoustic-panel .score-grid'), false);
+      assert.ok(await page.has('.r003-correction'));
+      assert.doesNotMatch(await page.evaluate('document.querySelector(".acoustic-results").textContent'), /评分|分数|校准/);
+      if (!metrics.length) {
         await page.click('.acoustic-details summary');
         await page.click('.acoustic-details .finding button');
         await until(() => page.evaluate('document.querySelector(".acoustic-panel .clip-player")?.currentTime > 0'), 'real short phone replay');
@@ -392,7 +390,7 @@ async function verifyShortSentenceScoring() {
     }
     return { officialFallback: fallback.utterance, fallbackReason: fallback.result.score_reason,
       officialAwaitingCalibration: missingCalibration?.utterance,
-      officialScored: scored?.utterance, displayedAxes: Object.keys(scored?.result.scores?.basis ?? {}) };
+      officialScored: scored?.utterance, displayedAxes: [] };
   });
 }
 
