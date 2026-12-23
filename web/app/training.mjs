@@ -413,6 +413,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     activeWord?.removeAttribute('aria-current');
     activeWord = node;
     activeWord?.setAttribute('aria-current', 'true');
+    syncSentence(node && textRanges.find(range => range.node === node));
     if (node) reveal(node);
   }
 
@@ -453,7 +454,12 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     scrubber.value = hasDuration ? demoAudio.currentTime : 0;
     scrubber.disabled = !hasDuration || recorder?.capturing();
     const item = demoQueue[demoIndex];
-    const activeSegment = retryTarget ?? (playing && !(demoHighlights && item?.kind === 'word') ? item : null);
+    if (!activeWord) syncSentence(playing ? item : null);
+  }
+
+  function syncSentence(part) {
+    const activeSegment = part && (sentences.find(sentence =>
+      sentence.start <= part.start && part.start < sentence.end) ?? part);
     if (highlightedSegment !== activeSegment) {
       for (const { node, start, end } of textRanges) {
         node.classList.toggle('sentence-active', Boolean(activeSegment && start < activeSegment.end && end > activeSegment.start));
