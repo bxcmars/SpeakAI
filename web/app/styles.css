@@ -145,7 +145,20 @@ select { text-overflow: ellipsis; }
 .inline-word:hover { color: #5040ce; background: #f2efff; }
 .reading-text .inline-word[aria-current="true"],
 .reading-text ::highlight(speakai-demo-word) { color: #4224ae; background-color: #ded7ff; }
-.demo-area { container-type: inline-size; border-top: 1px solid var(--line); padding: 14px 22px 17px; background: #fafaff; }
+.demo-area > .inline-message:not(:empty) {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 95%;
+  padding: 5px 12px;
+  border-radius: 10px;
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+  pointer-events: none;
+}
+.demo-area { position: relative; container-type: inline-size; border-top: 1px solid var(--line); padding: 14px 22px 17px; background: #fafaff; }
 .demo-picker, .demo-row { display: flex; align-items: center; gap: 11px; }
 .demo-picker { color: var(--muted); margin-bottom: 10px; font-size: 13px; }
 .demo-caption { display: flex; gap: 7px; align-items: center; color: var(--strong); font-weight: 700; margin-right: auto; }

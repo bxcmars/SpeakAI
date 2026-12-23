@@ -89,6 +89,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   let demoRequest;
   const upcoming = new Map();
   let demoLoading = false;
+  let demoHintTimer;
   let demoFocused = false;
   let demoPlaying = false;
   let demoQueue = [];
@@ -538,16 +539,26 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     if (demoTrack?.waiting) demoTrack = null;
     demoFocused = false;
     demoPlaying = false;
-    demoMessage.textContent = '';
+    setDemoHint('');
     syncDemo();
     syncDemoWord();
     updateActions();
   }
 
+  function setDemoHint(text, delayed = false) {
+    clearTimeout(demoHintTimer);
+    demoMessage.textContent = delayed ? '' : text;
+    if (delayed) {
+      demoHintTimer = setTimeout(() => {
+        if (demoPlaying && root.isConnected) demoMessage.textContent = text;
+      }, 300);
+    }
+  }
+
   function showDemoHint(track) {
     if (demoTrack !== track || !demoFocused) return;
-    demoMessage.textContent = track.words.length ? '' : track.waiting
-      ? '正在准备逐词高亮。' : '本句段使用整句高亮。';
+    if (track.waiting) setDemoHint('正在准备逐词高亮。', true);
+    else setDemoHint(track.words.length ? '' : '本句段使用整句高亮。');
   }
 
   async function prepareDemo(segment, waitForTiming, preloaded) {
@@ -611,7 +622,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     stopPlayback(demoAudio);
     demoPlaying = true;
     syncDemo();
-    demoMessage.textContent = '正在准备示范…';
+    setDemoHint('正在准备示范…', true);
     const track = demoTrack?.segment === segment ? demoTrack : await prepareDemo(segment, waitForTiming, preloaded);
     if (!track || !demoPlaying) return;
     demoFocused = true;
@@ -636,6 +647,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     if (demoPlaying) {
       if (demoLoading) clearDemoFocus();
       demoPlaying = false;
+      setDemoHint('');
       demoAudio.pause();
       syncDemo();
       return;
@@ -738,6 +750,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     if (demoIndex + 1 < demoQueue.length) moveDemo(demoIndex + 1, true);
     else {
       demoPlaying = false;
+      setDemoHint('');
       syncDemo();
     }
   });

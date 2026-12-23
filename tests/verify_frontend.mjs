@@ -658,7 +658,11 @@ try {
     await page.evaluate('(() => { const request = globalThis.fetch; let release; const gate = new Promise(resolve => { release = resolve; });'
       + ' globalThis.fetch = (path, options) => String(path).endsWith("/demo-track") ? gate.then(() => request(path, options)) : request(path, options);'
       + ' globalThis.releaseTimingRequest = () => { globalThis.fetch = request; release(); }; })()');
+    const demoTop = () => page.evaluate('document.querySelector(".demo-row").getBoundingClientRect().top');
+    const initialTop = await demoTop();
     await page.click('.demo-row .circle-button');
+    await until(() => page.has('.demo-area .inline-message:not(:empty)'), 'delayed loading hint');
+    assert.equal(await demoTop(), initialTop);
     await until(() => page.evaluate('document.querySelector(".demo-area audio").currentTime > 0'), 'demo plays while alignment is waiting');
     assert.equal(await page.evaluate(currentDemoWord), '');
     await page.evaluate('globalThis.releaseTimingRequest()');
