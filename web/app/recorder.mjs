@@ -75,15 +75,25 @@ export function makeRecorder({ target, blockMessage, onChange, stopPlayback, onS
   let interval;
   let recordingTarget;
 
+  let meterFrame;
+  let lastFrame;
+  function drawLevel(now) {
+    if (!analyser || resumedAt === null) return;
+    analyser.getFloatTimeDomainData(samples);
+    let power = 0;
+    for (const sample of samples) power += sample * sample;
+    const db = 10 * Math.log10(power / samples.length || 1e-10);
+    const target = Math.max(0, Math.min(100, (db + 60) * 100 / 60));
+    // Smooth the display only. Follow speech onset faster than brief dips between syllables.
+    const tau = target > meter.value ? 110 : 320;
+    const dt = Math.max(0, Math.min(now - lastFrame, 80));
+    lastFrame = now;
+    const level = target + (meter.value - target) * Math.exp(-dt / tau);
+    meter.value = level < 0.5 ? 0 : level;
+    meterFrame = requestAnimationFrame(drawLevel);
+  }
+
   function updateTimer() {
-    if (analyser && resumedAt !== null) {
-      analyser.getFloatTimeDomainData(samples);
-      let power = 0;
-      for (const sample of samples) power += sample * sample;
-      const db = 10 * Math.log10(power / samples.length || 1e-10);
-      meter.value = Math.max(0, Math.min(100, (db + 60) * 100 / 60));
-      meter.title = meter.value > 0 ? '麦克风输入 ' + Math.round(db) + ' dBFS' : '暂未检测到明显声音';
-    }
     time.value = clockText(elapsed + (resumedAt == null ? 0 : (performance.now() - resumedAt) / 1000));
   }
 
@@ -91,13 +101,16 @@ export function makeRecorder({ target, blockMessage, onChange, stopPlayback, onS
     if (resumedAt != null) elapsed += (performance.now() - resumedAt) / 1000;
     resumedAt = null;
     clearInterval(interval);
+    cancelAnimationFrame(meterFrame);
     meter.value = 0;
     updateTimer();
   }
 
   function beginTimer() {
     resumedAt = performance.now();
-    interval = setInterval(updateTimer, 80);
+    interval = setInterval(updateTimer, 200);
+    lastFrame = resumedAt;
+    meterFrame = requestAnimationFrame(drawLevel);
   }
 
   function clearDraft() {
