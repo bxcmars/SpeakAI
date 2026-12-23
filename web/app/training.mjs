@@ -6,7 +6,6 @@ import { countReadingTokens, findRetrySegment, formatDate, readingParts, routeFo
 import { clockText, makeRecorder } from './recorder.mjs';
 import { button, el, icon, iconButton, link, panel, select, statusBox } from './ui.mjs';
 
-const DEMO_TIMING_WAIT_MS = 2000;
 
 const pauseLabels = { between_sentences: '句间停顿', within_sentence: '句内停顿', unclassified: '停顿' };
 const retryLabels = { matched: '重读转写已匹配', suspected_omission: '重读仍提示疑似漏读', unconfirmed: '重读结果未确认' };
@@ -541,7 +540,6 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       upcoming.clear();
     }
     demoLoading = false;
-    if (demoTrack?.waiting) demoTrack = null;
     demoFocused = false;
     demoPlaying = false;
     setDemoHint('');
@@ -560,13 +558,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     }
   }
 
-  function showDemoHint(track) {
-    if (demoTrack !== track || !demoFocused) return;
-    if (track.waiting) setDemoHint('正在准备逐词高亮。', true);
-    else setDemoHint(track.words.length ? '' : '本句段使用整句高亮。');
-  }
-
-  async function prepareDemo(segment, waitForTiming, preloaded) {
+  async function prepareDemo(segment, preloaded) {
     const pending = new AbortController();
     const { signal } = pending;
     if (preloaded) signal.addEventListener('abort', () => preloaded.pending.abort(), { once: true });
@@ -576,43 +568,38 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     updateActions();
     try {
       const isWord = segment.kind === 'word';
-      const readTrack = timings => getDemoTrack(article, segment, { signal, timings, voice }).catch(() => null);
-      const timings = demoHighlights && !isWord ? preloaded?.timings ?? readTrack(true) : null;
-      const source = preloaded ? await preloaded.source : timings ? await readTrack(false) : null;
+      if (!demoHighlights) {
+        clearDemoFocus();
+        setDemoHint('浏览器不支持逐词高亮，请使用新版 Edge。');
+        return;
+      }
+      prefetchDemo(1);
+      const aligned = isWord ? null : await (preloaded?.timings ??
+        getDemoTrack(article, segment, { signal, voice }).catch(() => null));
+      const source = preloaded ? await preloaded.source : aligned;
       if (signal.aborted || !root.isConnected) return;
       const words = isWord ? [{ start_offset: 0, end_offset: segment.end - segment.start,
-        start_seconds: 0, end_seconds: Infinity }] : [];
-      const track = { segment, words, waiting: Boolean(timings && source) };
-      demoTrack = track;
+        start_seconds: 0, end_seconds: Infinity }] : aligned?.words;
+      function unavailable() {
+        resetDemoTrack();
+        setDemoHint('逐词高亮准备失败，已停止播放。请点击播放重试。');
+      }
+      if (!isWord && (!aligned?.audio_url || aligned.audio_url !== source?.audio_url ||
+          !Array.isArray(words) || !words.length || words.some(word =>
+            !Number.isFinite(word?.start_seconds) || !Number.isFinite(word.end_seconds) ||
+            word.start_seconds < 0 || word.end_seconds <= word.start_seconds ||
+            !Number.isInteger(word.start_offset) || !Number.isInteger(word.end_offset) ||
+            word.start_offset < 0 || word.end_offset > segment.end - segment.start))) return unavailable();
+      demoTrack = { segment, words };
       mapDemoWords();
-      let url = isWord ? wordDemoUrl(article, segment, voice) : source?.audio_url ?? demoUrl(article, segment, voice);
+      if (demoWordRanges.length !== words.length) return unavailable();
+      let url = isWord ? wordDemoUrl(article, segment, voice) : aligned.audio_url;
       const nextSegment = demoQueue[demoIndex + 1];
-      if (source && nextSegment && paragraphs.some(p => p.start <= segment.start && nextSegment.end <= p.end)) {
+      if (!isWord && nextSegment && paragraphs.some(p => p.start <= segment.start && nextSegment.end <= p.end)) {
         url += '&continuous=true';
       }
       demoAudio.src = url;
-      // Start the second sentence while aligning the first, especially for short openers.
-      if (waitForTiming) prefetchDemo(1);
-      if (track.waiting) {
-        const aligned = timings.then(result => {
-          if (signal.aborted || demoTrack !== track) return;
-          track.waiting = false;
-          if (result?.audio_url === source.audio_url && Array.isArray(result.words)) track.words = result.words;
-          mapDemoWords();
-          syncDemoWord();
-          showDemoHint(track);
-        });
-        if (waitForTiming) {
-          let timer;
-          const following = upcoming.get(nextSegment)?.timings;
-          try {
-            await Promise.race([Promise.all([aligned, following]),
-              new Promise(resolve => { timer = setTimeout(resolve, DEMO_TIMING_WAIT_MS); })]);
-          }
-          finally { clearTimeout(timer); }
-        }
-      }
-      return signal.aborted ? undefined : track;
+      return demoTrack;
     } finally {
       if (demoRequest === pending) {
         demoLoading = false;
@@ -621,21 +608,21 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     }
   }
 
-  async function startDemo(waitForTiming = true, preloaded = null) {
+  async function startDemo(preloaded = null) {
     const segment = demoQueue[demoIndex];
     if (!segment || recorder?.capturing()) return;
     stopPlayback(demoAudio);
     demoPlaying = true;
     syncDemo();
-    setDemoHint('正在准备示范…', true);
-    const track = demoTrack?.segment === segment ? demoTrack : await prepareDemo(segment, waitForTiming, preloaded);
+    setDemoHint('正在准备逐词高亮…', true);
+    const track = demoTrack?.segment === segment ? demoTrack : await prepareDemo(segment, preloaded);
     if (!track || !demoPlaying) return;
     demoFocused = true;
     demoAudio.playbackRate = Number(speed.value);
     try {
       await demoAudio.play();
       if (demoTrack !== track || !demoPlaying) return;
-      showDemoHint(track);
+      setDemoHint('');
       prefetchDemo();
     } catch (error) {
       if (demoTrack !== track || !demoPlaying) return;
@@ -679,7 +666,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     demoIndex = index;
     queueSelect.value = String(demoQueue[index].id);
     syncSteps();
-    if (resume) startDemo(!automatic, preloaded);
+    if (resume) startDemo(preloaded);
   }
 
   function changeDemo(segment = selectedSegment) {

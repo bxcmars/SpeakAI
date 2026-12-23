@@ -672,6 +672,11 @@ try {
     await until(() => page.evaluate('(' + currentDemoWord + ') === "aloud"'), 'word highlight at 0.75×');
     await page.evaluate('const picker = document.querySelector(\'.demo-area select[aria-label="示范句段"]\'); picker.selectedIndex = 1; picker.dispatchEvent(new Event("change")); true');
     assert.equal(await page.evaluate(currentDemoWord), '', 'changing the selected sentence clears old demo highlights');
+    await page.evaluate('window.realFetch = fetch; window.fetch = (url, opts) => String(url).endsWith("/demo-track") ? Promise.reject(new Error("offline")) : realFetch(url, opts); true');
+    await page.click('.demo-row .circle-button');
+    await until(() => page.evaluate('document.querySelector(".demo-area .inline-message").textContent.includes("准备失败")'), 'alignment failure hint');
+    assert.ok(await page.evaluate('document.querySelector(".demo-area audio").paused'));
+    await page.evaluate('window.fetch = realFetch; true');
     await page.evaluate('(() => { const request = globalThis.fetch; let release; const gate = new Promise(resolve => { release = resolve; });'
       + ' globalThis.fetch = (path, options) => String(path).endsWith("/demo-track") ? gate.then(() => request(path, options)) : request(path, options);'
       + ' globalThis.releaseTimingRequest = () => { globalThis.fetch = request; release(); }; })()');
@@ -680,7 +685,8 @@ try {
     await page.click('.demo-row .circle-button');
     await until(() => page.has('.demo-area .inline-message:not(:empty)'), 'delayed loading hint');
     assert.equal(await demoTop(), initialTop);
-    await until(() => page.evaluate('document.querySelector(".demo-area audio").currentTime > 0'), 'demo plays while alignment is waiting');
+    await delay(2200);
+    assert.ok(await page.evaluate('document.querySelector(".demo-area audio").paused'), 'wait beyond the old timeout');
     assert.equal(await page.evaluate(currentDemoWord), '');
     await page.evaluate('globalThis.releaseTimingRequest()');
     await until(() => page.evaluate('("It helps me notice the words I miss".split(" ")).includes(' + currentDemoWord + ')'), 'matching late word timings');
