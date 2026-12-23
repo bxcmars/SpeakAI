@@ -2,7 +2,7 @@ import { wordBankPanel } from './word-bank.mjs';
 import { getReviewWords, clearHistory, deleteAttempt, allHistory, compareReadings, listArticles, listDeletedArticles } from './api.mjs';
 import { insightsPanel } from './insights.mjs';
 import { dailyDurations, duration, formatDate, localDay, recentFirst, routeFor } from './model.mjs';
-import { button, el, heading, icon, link, panel, select, showError, stat, statusBox } from './ui.mjs';
+import { askConfirmation, button, el, heading, icon, link, panel, select, showError, stat, statusBox } from './ui.mjs';
 
 const reasons = {
   scope: '请选择两次整篇首读。',
@@ -281,7 +281,7 @@ export async function showRecords(root, { route, navigate, reload, replaceRoute 
     const impact = related.length
       ? '将同时删除关联的 ' + related.length + ' 条重读（含其他日期），共 ' + (related.length + 1) + ' 条记录。'
       : '只删除这次' + kind + '及其评测结果。';
-    if (clearing || !window.confirm('删除《' + item.title + '》的这次' + kind + '？\n' +
+    if (clearing || !await askConfirmation('删除这次' + kind + '？', '确认删除', '《' + item.title + '》\n' +
         '第 ' + item.version + ' 版 · ' + formatDate(item.created_at) + ' · ' + duration(item.duration_seconds) +
         '\n\n' + impact + '\n保留文章和本机录音。删除前自动备份数据库，恢复需手动操作。')) return;
     clearing = true;
@@ -308,7 +308,7 @@ export async function showRecords(root, { route, navigate, reload, replaceRoute 
 
   async function clearAll() {
     const ids = history.flatMap(row => [row.attempt_id, ...row.retries.map(item => item.attempt_id)]);
-    if (clearing || !ids.length || !window.confirm(
+    if (clearing || !ids.length || !await askConfirmation('清空学习记录？', '全部清空',
       '确定清空所有日期的 ' + ids.length + ' 条首读和重读记录吗？\n\n'
       + '同时清空评测结果、专项任务和薄弱词库。保留文章、收藏和本机录音。\n'
       + '清空前将自动备份数据库，恢复需手动操作。')) return;

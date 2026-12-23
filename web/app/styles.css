@@ -734,3 +734,17 @@ dialog::backdrop { background: rgb(28 26 48 / 40%); }
 .r003-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(99px,1fr)); gap:6px; font-size:14px; }
 .r003-grid span { background:white; padding:7px; border-radius:8px; }
 .r003-output:empty,.r003 [hidden] { display:none; }
+
+.app-confirm { width:min(430px, calc(100% - 32px)); padding:20px 22px 22px; border-radius:20px; }
+.app-confirm::backdrop { background:rgb(25 20 54 / 44%); backdrop-filter:blur(3px); }
+.confirm-header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.confirm-header h2 { font-size:20px; margin:0; color:var(--strong); }
+.app-confirm p { margin:12px 0 22px; white-space:pre-line; overflow-wrap:anywhere; font-size:15px; line-height:1.7; color:var(--muted); }
+.app-confirm .button { min-width:88px; min-height:44px; }
+.app-confirm .confirm-action { background:#bf304c; border-color:#bf304c; color:white; }
+.app-confirm .confirm-action:hover { background:#a3223b; }
+body:has(.app-confirm[open]) { overflow:hidden; }
+@media (max-width:480px) {
+  .app-confirm { padding:16px; }
+  .app-confirm .button { flex:1; padding-inline:6px; }
+}

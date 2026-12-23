@@ -484,9 +484,11 @@ function clearDraft() {
 }
 
 documentFile.addEventListener('change', updateControls);
+form.noValidate = documentForm.noValidate = true;
 documentForm.addEventListener('submit', async event => {
   event.preventDefault();
-  if (pending || capture || draft || !documentFile.files.length) return;
+  if (pending || capture || draft) return;
+  if (!documentFile.files.length) return say('请先选择文件。');
   const fields = new FormData(documentForm);
   pending = true;
   updateControls();
@@ -529,6 +531,7 @@ form.addEventListener('submit', async event => {
   event.preventDefault();
   if (pending || capture || draft) return;
   const fields = Object.fromEntries(new FormData(form));
+  if (!fields.title.trim() || !fields.body.trim()) return say('请输入文章标题和正文。');
   pending = true;
   updateControls();
   try {

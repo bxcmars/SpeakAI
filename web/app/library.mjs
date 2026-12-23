@@ -2,7 +2,7 @@ import {
   allHistory, deleteArticle, purgeArticles, getArticle, getFavorites, listArticles, listDeletedArticles, restoreArticle, saveFavorite,
 } from './api.mjs';
 import { formatDate, recentFirst, routeFor } from './model.mjs';
-import { button, el, heading, icon, iconButton, link, select, showError, stat, statusBox } from './ui.mjs';
+import { askConfirmation, button, el, heading, icon, iconButton, link, select, showError, stat, statusBox } from './ui.mjs';
 
 const favoriteKey = 'speakai.article-favorites.v1';
 
@@ -82,7 +82,7 @@ export async function showLibrary(root, { openEditor, reload }) {
     if (pending.size) return;
     const targets = article ? [article] : trash();
     const label = article ? '《' + article.title + '》' : '「已删除」中的全部 ' + targets.length + ' 篇文章（含搜索未显示的文章）';
-    if (!targets.length || !window.confirm('彻底删除' + label + '？删除后无法恢复。已有学习记录、对应原文和录音仍保留。')) return;
+    if (!targets.length || !await askConfirmation('彻底删除文章？', '彻底删除', '彻底删除' + label + '？删除后无法恢复。已有学习记录、对应原文和录音仍保留。')) return;
     const ids = new Set(targets.map(item => item.article_id));
     for (const id of ids) pending.add(id);
     feedback.hidden = true;
@@ -106,7 +106,7 @@ export async function showLibrary(root, { openEditor, reload }) {
     const control = restoring ? button('恢复文章', 'reset') : iconButton('删除文章', 'close');
     control.disabled = pending.has(id);
     control.addEventListener('click', async () => {
-      if (pending.has(id) || (!restoring && !window.confirm(`将《${article.title}》移入「已删除」？之后仍可恢复。`))) return;
+      if (pending.has(id) || (!restoring && !await askConfirmation('删除文章？', '移入已删除', `将《${article.title}》移入「已删除」？之后仍可恢复。`))) return;
       pending.add(id);
       control.disabled = true;
       feedback.hidden = true;

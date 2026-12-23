@@ -13,6 +13,7 @@ export function editArticle({ article, sample, onSaved }) {
 
   const form = el('form', 'editor-form');
   const name = el('input');
+  form.noValidate = true;
   name.required = true;
   name.maxLength = 200;
   name.value = article?.title ?? sample?.title ?? '';

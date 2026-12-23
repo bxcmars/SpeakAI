@@ -145,21 +145,10 @@ async function browser(label, audioFile, run) {
       writeFileSync(join(evidence, name + '.png'), Buffer.from(image.data, 'base64'));
     };
     async function confirm(expression, accept) {
-      let handleDialog;
-      const answered = new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('Expected a browser confirmation')), 8000);
-        handleDialog = event => {
-          if (JSON.parse(event.data).method !== 'Page.javascriptDialogOpening') return;
-          clearTimeout(timer);
-          send('Page.handleJavaScriptDialog', { accept }).then(resolve, reject);
-        };
-        ws.addEventListener('message', handleDialog);
-      });
-      try {
-        await Promise.all([evaluate(expression), answered]);
-      } finally {
-        ws.removeEventListener('message', handleDialog);
-      }
+      await evaluate(expression);
+      await waitFor('.app-confirm[open]');
+      await click(accept ? '.app-confirm .confirm-action' : '.app-confirm .secondary');
+      await until(async () => !await has('.app-confirm'), 'confirmation closed');
     }
     async function keepDraftOnBack() {
       const originalRoute = await evaluate('location.hash');

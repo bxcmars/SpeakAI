@@ -90,3 +90,41 @@ export function select(label, values) {
   }
   return node;
 }
+
+export function askConfirmation(title, action, message) {
+  if (document.querySelector('.app-confirm')) return Promise.resolve(false);
+  const dialog = el('dialog', 'app-confirm');
+  dialog.setAttribute('aria-labelledby', 'confirm-title');
+  dialog.setAttribute('aria-describedby', 'confirm-message');
+  const heading = el('h2', '', title);
+  heading.id = 'confirm-title';
+  const description = el('p', '', message);
+  description.id = 'confirm-message';
+  const close = iconButton('关闭', 'close');
+  const cancel = button('取消', null, 'button secondary');
+  const accept = button(action, null, 'button confirm-action');
+  cancel.autofocus = true;
+  const header = el('div', 'confirm-header');
+  header.append(heading, close);
+  const actions = el('div', 'dialog-actions');
+  actions.append(cancel, accept);
+  dialog.append(header, description, actions);
+  document.body.append(dialog);
+  return new Promise(resolve => {
+    const finish = decision => {
+      dialog.close();
+      dialog.remove();
+      resolve(decision);
+    };
+    close.onclick = cancel.onclick = () => finish(false);
+    accept.onclick = () => finish(true);
+    dialog.oncancel = event => { event.preventDefault(); finish(false); };
+    dialog.onclick = event => {
+      if (event.target !== dialog) return;
+      const r = dialog.getBoundingClientRect();
+      if (event.clientX < r.left || event.clientX > r.right ||
+          event.clientY < r.top || event.clientY > r.bottom) finish(false);
+    };
+    dialog.showModal();
+  });
+}
