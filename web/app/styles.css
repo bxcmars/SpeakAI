@@ -207,6 +207,8 @@ select { text-overflow: ellipsis; }
 .recorder .panel-title { text-align: left; font-size: 16px; }
 .record-time { display: block; color: var(--strong); font-weight: 730; font-size: 25px; margin: 8px 0 6px; }
 .record-controls { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.discard-draft { color: #b42d44; }
+.discard-draft:hover:enabled { background: #fff1f4; }
 .record-main { border-color: var(--brand); color: white; background: var(--brand); min-height: 47px; padding-inline: 18px; }
 .record-main:hover:not(:disabled) { background: var(--brand-dark); }
 .capturing .record-main { color: white; background: var(--red); border-color: var(--red); }

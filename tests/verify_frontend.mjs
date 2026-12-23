@@ -194,6 +194,22 @@ async function browser(label, audioFile, run) {
   }
 }
 
+async function checkDiscardDraft(page) {
+  await page.click('.record-main');
+  await page.waitFor('.recorder.capturing');
+  await delay(1300);
+  await page.click('.record-main');
+  await page.waitFor('.discard-draft:not([hidden])');
+  const click = 'document.querySelector(".discard-draft").click()';
+  await page.confirm(click, false);
+  assert.ok(await page.has('.draft-controls:not([hidden]) audio[src]'));
+  await page.confirm(click, true);
+  await page.waitFor('.record-main:focus');
+  assert.equal(await page.evaluate('document.querySelector(".record-time").value'), '00:00');
+  assert.equal(await page.has('.draft-controls audio[src]'), false);
+  assert.ok(await page.has('.discard-draft[hidden]'));
+}
+
 async function checkPhoneLayout(page, width) {
   const result = await page.evaluate(`(() => {
     const list = document.querySelector('.phone-groups');
@@ -667,6 +683,7 @@ try {
     assert.equal(await page.evaluate(currentDemoWord), '');
     await page.evaluate('globalThis.releaseTimingRequest()');
     await until(() => page.evaluate('("It helps me notice the words I miss".split(" ")).includes(' + currentDemoWord + ')'), 'matching late word timings');
+    await checkDiscardDraft(page);
     const id = await page.record(10600, true);
     assert.match(await page.evaluate('document.querySelector(".findings").textContent'), /疑似漏读 · aloud/);
     await page.click('.inline-word.needs-review');

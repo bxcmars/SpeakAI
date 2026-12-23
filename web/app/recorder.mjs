@@ -27,7 +27,9 @@ export function makeRecorder({ target, blockMessage, onChange, stopPlayback, onS
   const pause = button('暂停', 'pause', 'button quiet');
   const main = button('开始录音', 'mic', 'button record-main');
   const reset = button('重录', 'reset', 'button quiet');
-  controls.append(pause, main, reset);
+  const discard = button('删除', 'close', 'button discard-draft');
+  discard.setAttribute('aria-label', '删除未提交的录音');
+  controls.append(pause, main, reset, discard);
 
   const preview = el('audio', 'audio');
   preview.controls = true;
@@ -84,12 +86,12 @@ export function makeRecorder({ target, blockMessage, onChange, stopPlayback, onS
     draftControls.hidden = !draft;
     main.hidden = Boolean(draft);
     pause.hidden = !capture;
-    reset.hidden = !draft;
+    reset.hidden = discard.hidden = !draft;
     pause.textContent = capture?.state === 'paused' ? '继续' : '暂停';
     setMain(capture ? '结束录音' : '开始录音', capture ? 'stop' : 'mic');
     main.disabled = Boolean(pending || (!capture && reason) || capture?.state === 'inactive');
     pause.disabled = main.disabled;
-    reset.disabled = Boolean(pending);
+    reset.disabled = discard.disabled = Boolean(pending);
     upload.disabled = Boolean(pending);
     state.hidden = Boolean(reason) && !capture && !draft;
     hint.hidden = Boolean(capture || draft);
@@ -164,6 +166,16 @@ export function makeRecorder({ target, blockMessage, onChange, stopPlayback, onS
     if (!window.confirm('丢弃这段未提交的录音并重录？')) return;
     clearDraft();
     begin();
+  });
+  discard.addEventListener('click', () => {
+    if (!draft || pending || !window.confirm('删除这段未提交的录音？删除后无法恢复，已保存的记录不受影响。')) return;
+    clearDraft();
+    recordingTarget = null;
+    elapsed = 0;
+    updateTimer();
+    state.textContent = '已删除本次录音。';
+    update();
+    main.focus();
   });
   preview.addEventListener('play', () => stopPlayback(preview));
   upload.addEventListener('click', async () => {
