@@ -117,7 +117,7 @@ export function insightsPanel(articles, history, dateRange, initial, onSelection
       return;
     }
     const choose = select('正式成绩范围', Array.from(groups.values(), ([item], i) => [String(i),
-      item.engine + ' · ' + (item.scope === 'article' ? '全文' : '重读 · 原文第 ' + (item.range[0]+1) + '–' + item.range[1] + ' 字符')]));
+      item.engine + ' · ' + (item.scope === 'article' ? '全文' : (item.scope === 'selection' ? '首读' : '重读') + ' · 原文第 ' + (item.range[0]+1) + '–' + item.range[1] + ' 字符')]));
     const axis = select('正式成绩指标', []);
     const view = el('div', 'r003-output');
     const names = {overall:'正式综合分', ...axisNames};

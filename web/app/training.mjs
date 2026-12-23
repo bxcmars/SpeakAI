@@ -73,9 +73,12 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
 
   const sentences = article.segments.filter(part => part.kind === 'sentence');
   const retryTargets = new Map([...sentences, ...article.retry_segments].map(target => [retryChoiceValue(target), target]));
+  const canRetry = part => first?.scope !== 'selection' ||
+    (part.start < first.end_offset && first.start_offset < part.end);
   let retries = savedRetries;
   let activeReport = initial ?? first;
   let retryTarget = first ? retryTargets.get('sentence:' + route.sentence) ?? retryTargets.get('segment:' + route.segment) : null;
+  if (retryTarget && !canRetry(retryTarget)) retryTarget = null;
   let selectedSegment = retryTarget && retryTarget.kind !== 'sentence' ? retryTarget : article.retry_segments[0];
   let mode = 'follow';
   let recorder;
@@ -220,6 +223,42 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   const paragraphSelect = select('示范段落', paragraphs.map((part, i) => [part.id, '第 ' + (i + 1) + ' 段']));
   const wordSelect = select('示范单词', segmentChoices(demoWords));
   const queueSelect = select('示范播放句段', []);
+  const firstPanel = el('div', 'first-range');
+  const firstMode = select('首读评测范围', [['follow', '跟随示范'], ['word', '单词'],
+    ['segment', '句段'], ['paragraph', '段落'], ['article', '全文']]);
+  const firstItem = select('首读评测内容', []);
+  const firstPreview = el('span', 'muted');
+  firstPreview.setAttribute('aria-live', 'polite');
+  firstPanel.append(el('strong', '', '首读评测范围'), firstMode, firstItem, firstPreview);
+  const items = { word: demoWords, segment: article.retry_segments, paragraph: paragraphs };
+  const demoControls = { word: wordSelect, segment: sentenceSelect, paragraph: paragraphSelect };
+  const kindNames = { word: '单词', segment: '句段', paragraph: '段落', article: '全文' };
+  let firstRange = {};
+  function syncFirstRange() {
+    firstPanel.hidden = Boolean(retryTarget);
+    firstMode.disabled = firstItem.disabled = Boolean(recorder?.busy() || recorder?.dirty());
+    if (retryTarget || firstMode.disabled) return;
+    const followDemo = firstMode.value === 'follow';
+    const kind = followDemo ? (scope === 'sentence' ? 'segment' : scope) : firstMode.value;
+    const control = followDemo ? demoControls[kind] : firstItem;
+    const part = items[kind]?.[control.selectedIndex];
+    firstItem.hidden = followDemo || kind === 'article';
+    firstRange = part ? { firstKind: kind, firstId: part.id } : {};
+    readingTokens = kind !== 'article' && !part ? 0 : countReadingTokens(article.segments, part);
+    firstPreview.textContent = part ? kindNames[kind] + ' ' + (control.selectedIndex + 1) + ' · ' + part.text
+      : kind === 'article' ? '全文 · ' + readingTokens + ' 词' : '没有可用内容';
+    firstPreview.title = firstPreview.textContent;
+  }
+  firstMode.onchange = () => {
+    const kind = firstMode.value;
+    firstItem.replaceChildren();
+    if (items[kind]) {
+      for (const [id, text] of segmentChoices(items[kind])) firstItem.add(new Option(text, id));
+      firstItem.selectedIndex = demoControls[kind].selectedIndex;
+    }
+    recorder.refresh();
+  };
+  firstItem.onchange = () => recorder.refresh();
   demoTargets.append(previous, paragraphSelect, sentenceSelect, wordSelect, queueSelect, next);
   function stepTarget(offset) {
     const control = currentTarget();
@@ -794,7 +833,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     }
     demoTargets.hidden = !currentTarget();
     syncDemo();
-    updateActions();
+    recorder?.refresh();
   }
 
   function setMode(next) {
@@ -889,6 +928,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   }
 
   function setTarget(segment, focus = true) {
+    if (segment && !canRetry(segment)) return;
     dismissReview();
     retryTarget = segment;
     if (!segment) scope = preferredScope;
@@ -978,7 +1018,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     }
 
     const isRetry = activeReport.scope === 'sentence';
-    const versions = [[first.attempt_id, '首读 · ' + formatDate(first.created_at)], ...retries.map((retry, index) => [
+    const versions = [[first.attempt_id, (kindNames[first.first_kind] ?? '全文') + '首读 · ' + formatDate(first.created_at)], ...retries.map((retry, index) => [
       retry.attempt_id, '重读 ' + (index + 1) + ' · ' + formatDate(retry.created_at),
     ])];
     const reportSelect = select('查看朗读报告', versions);
@@ -1026,10 +1066,11 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
 
     retryChoice = select('重读范围', [['', '选择完整句或句段']]);
     for (const [label, targets] of [['完整句', sentences], ['按标点分段', article.retry_segments]]) {
-      if (!targets.length) continue;
+      const available = targets.filter(canRetry);
+      if (!available.length) continue;
       const group = el('optgroup');
       group.label = label;
-      for (const target of targets) {
+      for (const target of available) {
         const option = el('option', '', target.text);
         option.value = retryChoiceValue(target);
         group.append(option);
@@ -1154,17 +1195,20 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
 
   recorder = makeRecorder({
     target() {
-      if (!retryTarget) return { articleId: article.article_id, versionId: article.version_id };
+      if (!retryTarget) return { articleId: article.article_id, versionId: article.version_id, ...firstRange };
       if (retryTarget.kind === 'sentence') return { firstAttemptId: first.attempt_id, sentenceId: retryTarget.id };
       return { firstAttemptId: first.attempt_id, retrySegmentId: retryTarget.id };
     },
-    blockMessage: () => article.purged ? '文章已彻底删除，仅保留历史报告和原声。' : article.deleted ? '这篇文章已移到「已删除」。恢复文章后即可继续练习。'
+    blockMessage: () => {
+      syncFirstRange();
+      return article.purged ? '文章已彻底删除，仅保留历史报告和原声。' : article.deleted ? '这篇文章已移到「已删除」。恢复文章后即可继续练习。'
       : readingTokens === 0 ? '这个范围没有可评测的词或数字。' : readingTokens > 500
-      ? '这个范围超过 500 个词或数字。请先在文章库将所需部分另存为短文。' : '',
+      ? '这个范围超过 500 个词或数字。请选择更小的首读范围。' : '';
+    },
     onChange: updateActions, stopPlayback,
     onSaved(report) {
       setFocusMode(false);
-      if (report.scope === 'article') { first = report; retries = []; }
+      if (report.scope !== 'sentence') { first = report; retries = []; }
       else retries.push(report);
       activeReport = report;
       routeReport();
@@ -1172,6 +1216,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       reports.querySelector('select')?.focus();
     },
   });
+  recorder.panel.firstElementChild.after(firstPanel);
   left.append(recorder.panel);
   track({
     dirty: recorder.dirty, busy: recorder.busy,

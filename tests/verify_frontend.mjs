@@ -682,6 +682,9 @@ try {
     await page.evaluate('globalThis.releaseTimingRequest()');
     await until(() => page.evaluate('("It helps me notice the words I miss".split(" ")).includes(' + currentDemoWord + ')'), 'matching late word timings');
     await checkDiscardDraft(page);
+    assert.match(await page.evaluate('document.querySelector(".first-range span").textContent'), /句段 2/);
+    await page.evaluate('document.querySelector(".first-range select").value = "article"; document.querySelector(".first-range select").dispatchEvent(new Event("change")); true');
+    assert.match(await page.evaluate('document.querySelector(".first-range span").textContent'), /全文/);
     const id = await page.record(10600, true);
     assert.match(await page.evaluate('document.querySelector(".findings").textContent'), /疑似漏读 · aloud/);
     await page.click('.inline-word.needs-review');
@@ -991,6 +994,10 @@ try {
     });
     assert.equal(long.status, 201);
     await page.evaluate('location.hash = ' + JSON.stringify('#training?article=' + (await long.json()).article_id));
+    await page.waitFor('.first-range select');
+    assert.match(await page.evaluate('document.querySelector(".first-range span").textContent'), /单词/);
+    assert.ok(await page.has('.record-main:not(:disabled)'));
+    await page.evaluate('document.querySelector(".first-range select").value = "article"; document.querySelector(".first-range select").dispatchEvent(new Event("change")); true');
     await page.waitFor('.record-main:disabled');
     assert.match(await page.evaluate('document.querySelector(".recorder").textContent'), /超过 500/);
     assert.ok(await page.has('.demo-scope[value="word"][aria-pressed="true"]'));
@@ -1068,7 +1075,32 @@ try {
   const naturalLong = await verifyLongArticle();
   const reviewed = await verifyAmbiguousReading();
   const shadowReport = await verifyShadow([first.id, retried.retryId, checked.completeRetryId]);
-  recordAcceptance({ firstId: first.id, ...retried, ...checked, ...official, ...naturalLong, ...reviewed, ...shadowReport });
+  const selected = await browser('selected', retryFile, async page => {
+    await page.waitFor('.article-card');
+    await page.evaluate('location.hash = ' + JSON.stringify('#training?article=' + first.report.article_id));
+    await page.waitFor('.first-range select');
+    await page.viewport(390, 844);
+    await page.evaluate(`(() => {
+      const [mode, part] = document.querySelectorAll('.first-range select');
+      mode.value = 'segment';
+      mode.dispatchEvent(new Event('change'));
+      part.selectedIndex = 0;
+      part.dispatchEvent(new Event('change'));
+    })()`);
+    assert.match(await page.evaluate('document.querySelector(".first-range span").textContent'), /句段 1.*I usually/);
+    const id = await page.record(6900, false);
+    const report = await (await fetch(base + '/api/attempts/' + id)).json();
+    assert.equal(report.scope, 'selection');
+    assert.equal(report.first_kind, 'segment');
+    assert.equal(report.start_offset, 0);
+    assert.ok(report.end_offset <= targetText.indexOf('It helps'));
+    assert.ok(report.word_timings.length > 0);
+    assert.ok(report.word_timings.every(w => w.end_offset <= report.end_offset));
+    assert.equal(await page.evaluate('document.querySelectorAll(".retry-actions optgroup option").length'), 2);
+    assert.ok(await page.evaluate('document.documentElement.scrollWidth <= innerWidth'));
+    return { id };
+  });
+  recordAcceptance({ selectedId: selected.id, firstId: first.id, ...retried, ...checked, ...official, ...naturalLong, ...reviewed, ...shadowReport });
 } catch (error) {
   console.error('Browser acceptance evidence: ' + evidence);
   throw error;

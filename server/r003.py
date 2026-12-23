@@ -53,7 +53,7 @@ def predict(root, audio, text, engine, version):
 def assessment(root, audio, report, body, official=None, *, history=False):
     if not audio.is_file():
         return {"status": "missing_audio"}
-    if report["scope"] == "sentence":
+    if report["scope"] in ("sentence", "selection"):
         start, end = report["start_offset"], report["end_offset"]
         if not 0 <= start < end <= len(body):
             return {"status": "withheld"}
