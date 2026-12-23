@@ -9,6 +9,9 @@ export async function startRecording({
   mediaDevices = globalThis.navigator?.mediaDevices,
   Recorder = globalThis.MediaRecorder,
 } = {}) {
+  if (!mediaDevices?.getUserMedia && globalThis.isSecureContext === false) {
+    throw new Error('当前连接无法使用麦克风。手机请通过受信任的 HTTPS 地址打开，或在服务所在电脑使用本机入口。');
+  }
   if (!mediaDevices?.getUserMedia || !Recorder) {
     throw new Error('浏览器无法访问麦克风。请用 Edge 或 Chrome 打开本机服务地址。');
   }
