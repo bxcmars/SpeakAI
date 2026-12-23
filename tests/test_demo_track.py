@@ -1,4 +1,5 @@
 import hashlib
+from io import BytesIO
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -78,3 +79,20 @@ class DemoTrackTests(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(track["words"], [])
             self.assertEqual(raw_request(port, "GET", track["audio_url"])[0], 200)
+
+
+class ContinuousDemoTests(unittest.TestCase):
+    def test_only_extra_silent_tail_is_removed(self):
+        from server.demo import continuous_wav
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "sentence.wav"
+            for silence, removed in [(0, 0), (50, 0), (300, 215)]:
+                samples = b"\0\0" * 100 + b"\x80\x01" * 500 + b"\0\0" * silence
+                with wave.open(str(path), "wb") as out:
+                    out.setparams((1, 2, 1000, 0, "NONE", "not compressed"))
+                    out.writeframes(samples)
+                original = path.read_bytes()
+                with wave.open(BytesIO(continuous_wav(path))) as result:
+                    self.assertEqual(result.readframes(1000), samples[:len(samples) - 2 * removed])
+                self.assertEqual(path.read_bytes(), original)

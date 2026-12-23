@@ -899,7 +899,9 @@ try {
     assert.match(await page.evaluate(queue + '.options[0].textContent'), /After class, I read aloud/);
     await page.click('.demo-row .circle-button');
     await until(() => page.evaluate(playingSentence(sentences[0].id)), 'British demo of full sentence');
+    assert.ok(await page.evaluate(demo + '.src.includes("continuous=true")'));
     await until(() => page.evaluate(playingSentence(sentences[1].id)), 'automatic paragraph continuation');
+    assert.ok(await page.evaluate('!' + demo + '.src.includes("continuous=true")'));
     await until(() => page.evaluate(demo + '.ended'), 'end of selected paragraph');
     await page.click('.demo-scope[value="article"]');
     assert.equal(await page.evaluate(queue + '.options.length'), 3);

@@ -19,7 +19,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 
 from .asr import MAX_BYTES, AsrUnavailable, RecordingError, clip_recording, clip_recording_samples
 from .comparison import compare_readings
-from .demo import DEFAULT_DEMO_VOICE, DemoUnavailable, DemoVoice
+from .demo import DEFAULT_DEMO_VOICE, DemoUnavailable, DemoVoice, continuous_wav
 from .imports import MAX_IMPORT_BYTES, ArticleImportError, preview_document
 from .progress import progress_series, recommended_practice
 from .pronunciation_calibration import ARTICLE_SCORE_SCOPE, SHORT_SENTENCE_SCOPE
@@ -337,10 +337,12 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             raise HTTPException(500, "生成示范音失败。请查看本机服务日志后重试。") from error
 
     def _demo_response(segment: dict, voice: DemoVoice = DEFAULT_DEMO_VOICE,
-                       track: str | None = None) -> FileResponse:
+                       track: str | None = None, continuous: bool = False) -> Response:
         wav = _demo_file(segment, voice)
         if track is not None and wav.stem != track:
             raise HTTPException(409, "示范音已更新，请重新播放。")
+        if continuous:
+            return Response(continuous_wav(wav), media_type="audio/wav", headers={"Cache-Control": "no-store"})
         return FileResponse(wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
     @lru_cache(maxsize=128)
@@ -349,8 +351,10 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
 
     @api.get("/api/articles/{article_id}/versions/{version_id}/sentences/{sentence_id}/demo")
     def sentence_demo(article_id: int, version_id: int, sentence_id: int, store: Store,
-                      track: str | None = None, voice: DemoVoice = DEFAULT_DEMO_VOICE) -> FileResponse:
-        return _demo_response(_get_sentence(get_article(article_id, store, version_id), sentence_id), voice, track)
+                      track: str | None = None, voice: DemoVoice = DEFAULT_DEMO_VOICE,
+                      continuous: bool = False) -> Response:
+        sentence = _get_sentence(get_article(article_id, store, version_id), sentence_id)
+        return _demo_response(sentence, voice, track, continuous)
 
     @api.get("/api/articles/{article_id}/versions/{version_id}/retry-segments/{segment_id}/demo")
     def retry_segment_demo(article_id: int, version_id: int, segment_id: int, store: Store,

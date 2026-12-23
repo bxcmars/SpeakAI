@@ -87,7 +87,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   const demoHighlightKey = 'speakai-demo-word';
   let demoTrack;
   let demoRequest;
-  let demoNext;
+  const upcoming = new Map();
   let demoLoading = false;
   let demoFocused = false;
   let demoPlaying = false;
@@ -484,7 +484,14 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       const range = document.createRange();
       range.setStart(first.node.firstChild, characters.slice(first.start, start).join('').length);
       range.setEnd(last.node.firstChild, characters.slice(last.start, end).join('').length);
-      demoWordRanges.push({ word, range });
+      const previous = demoWordRanges.at(-1);
+      // Bridge tiny gaps in the visual cue only, never across missing words.
+      if (previous && word.start_seconds - previous.until <= 0.12 &&
+          previous.until < word.start_seconds &&
+          !/[a-z]/i.test(demoTrack.segment.text.slice(previous.word.end_offset, word.start_offset))) {
+        previous.until = word.start_seconds;
+      }
+      demoWordRanges.push({ word, range, until: word.end_seconds });
     }
   }
 
@@ -493,7 +500,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     if (!demoHighlights) return;
     const time = demoAudio.currentTime;
     const active = demoFocused && !demoAudio.ended &&
-      demoWordRanges.find(({ word }) => word.start_seconds <= time && time < word.end_seconds);
+      demoWordRanges.find(({ word, until }) => word.start_seconds <= time && time < until);
     if (active !== demoWord) {
       if (active) {
         demoHighlights.set(demoHighlightKey, new Highlight(active.range));
@@ -507,11 +514,26 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     if (demoFocused && !demoAudio.paused && !demoAudio.ended) demoFrame = requestAnimationFrame(syncDemoWord);
   }
 
-  function clearDemoFocus() {
+  function prefetchDemo(count = 2) {
+    const voice = voiceSelect.value;
+    for (const segment of demoQueue.slice(demoIndex + 1, demoIndex + 1 + count)) {
+      if (upcoming.has(segment)) continue;
+      const pending = new AbortController();
+      const { signal } = pending;
+      const source = getDemoTrack(article, segment, { signal, timings: false, voice }).catch(() => null);
+      const timings = demoHighlights && source.then(result => result && !signal.aborted
+        ? getDemoTrack(article, segment, { signal, voice }).catch(() => null) : null);
+      upcoming.set(segment, { pending, source, timings });
+    }
+  }
+
+  function clearDemoFocus(keepQueue = false) {
     demoRequest?.abort();
     demoRequest = null;
-    demoNext?.pending.abort();
-    demoNext = null;
+    if (!keepQueue) {
+      for (const item of upcoming.values()) item.pending.abort();
+      upcoming.clear();
+    }
     demoLoading = false;
     if (demoTrack?.waiting) demoTrack = null;
     demoFocused = false;
@@ -539,7 +561,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     try {
       const isWord = segment.kind === 'word';
       const readTrack = timings => getDemoTrack(article, segment, { signal, timings, voice }).catch(() => null);
-      const timings = demoHighlights && !isWord ? readTrack(true) : null;
+      const timings = demoHighlights && !isWord ? preloaded?.timings ?? readTrack(true) : null;
       const source = preloaded ? await preloaded.source : timings ? await readTrack(false) : null;
       if (signal.aborted || !root.isConnected) return;
       const words = isWord ? [{ start_offset: 0, end_offset: segment.end - segment.start,
@@ -547,7 +569,14 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       const track = { segment, words, waiting: Boolean(timings && source) };
       demoTrack = track;
       mapDemoWords();
-      demoAudio.src = isWord ? wordDemoUrl(article, segment, voice) : source?.audio_url ?? demoUrl(article, segment, voice);
+      let url = isWord ? wordDemoUrl(article, segment, voice) : source?.audio_url ?? demoUrl(article, segment, voice);
+      const nextSegment = demoQueue[demoIndex + 1];
+      if (source && nextSegment && paragraphs.some(p => p.start <= segment.start && nextSegment.end <= p.end)) {
+        url += '&continuous=true';
+      }
+      demoAudio.src = url;
+      // Start the second sentence while aligning the first, especially for short openers.
+      if (waitForTiming) prefetchDemo(1);
       if (track.waiting) {
         const aligned = timings.then(result => {
           if (signal.aborted || demoTrack !== track) return;
@@ -559,7 +588,11 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
         });
         if (waitForTiming) {
           let timer;
-          try { await Promise.race([aligned, new Promise(resolve => { timer = setTimeout(resolve, DEMO_TIMING_WAIT_MS); })]); }
+          const following = upcoming.get(nextSegment)?.timings;
+          try {
+            await Promise.race([Promise.all([aligned, following]),
+              new Promise(resolve => { timer = setTimeout(resolve, DEMO_TIMING_WAIT_MS); })]);
+          }
           finally { clearTimeout(timer); }
         }
       }
@@ -587,13 +620,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       await demoAudio.play();
       if (demoTrack !== track || !demoPlaying) return;
       showDemoHint(track);
-      const next = demoQueue[demoIndex + 1];
-      if (next && !demoNext) {
-        const pending = new AbortController();
-        const source = getDemoTrack(article, next, { signal: pending.signal, timings: false, voice: voiceSelect.value })
-          .catch(() => null);
-        demoNext = { segment: next, pending, source };
-      }
+      prefetchDemo();
     } catch (error) {
       if (demoTrack !== track || !demoPlaying) return;
       clearDemoFocus();
@@ -617,8 +644,8 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     startDemo();
   }
 
-  function resetDemoTrack() {
-    clearDemoFocus();
+  function resetDemoTrack(keepQueue = false) {
+    clearDemoFocus(keepQueue);
     demoTrack = null;
     demoWordRanges = [];
     demoAudio.pause();
@@ -629,9 +656,9 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   function moveDemo(index, automatic = false) {
     if (index < 0 || index >= demoQueue.length || index === demoIndex) return;
     const resume = demoPlaying;
-    const preloaded = automatic && demoNext?.segment === demoQueue[index] ? demoNext : null;
-    if (preloaded) demoNext = null;
-    resetDemoTrack();
+    const preloaded = upcoming.get(demoQueue[index]);
+    if (resume) upcoming.delete(demoQueue[index]);
+    resetDemoTrack(automatic);
     demoIndex = index;
     queueSelect.value = String(demoQueue[index].id);
     syncSteps();
