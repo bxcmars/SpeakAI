@@ -1,6 +1,6 @@
 import { lastDemo } from './activity.mjs';
 import { matches, reviewNote } from './integrity.mjs';
-import { previewTranscript, reviewIntegrity, demoUrl, getArticle, getAttempt, getDemoTrack, getRetries, listArticles, wordDemoUrl } from './api.mjs';
+import { reviewIntegrity, demoUrl, getArticle, getAttempt, getDemoTrack, getRetries, listArticles, wordDemoUrl } from './api.mjs';
 import { reviewControl } from './coach.mjs';
 import { listeningRanges, retrySummary } from './practice.mjs';
 import { acousticPanel } from './acoustic.mjs';
@@ -1104,17 +1104,13 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       syncReportPlayer(player);
     });
     for (const event of ['pause', 'seeked', 'ended']) player.addEventListener(event, () => syncReportPlayer(player));
-    const legacy = ['faster-whisper', 'whisper.cpp'].includes(activeReport.asr?.engine);
-    const preview = el('div', 'transcript-preview');
     const transcript = el('details', 'transcript');
-    transcript.append(el('summary', '', legacy ? '查看原始识别文本（Whisper）' : '查看识别文本'));
+    transcript.append(el('summary', '', '查看识别文本'));
     const transcription = el('p', '', activeReport.transcript || '这段录音没有可显示的识别文本。');
     transcription.lang = 'en';
     transcript.append(transcription);
     reports.append(reportSelect, player, playbackMessage);
-    findings.append(metrics);
-    if (legacy) findings.append(preview);
-    findings.append(transcript);
+    findings.append(metrics, transcript);
 
     retryChoice = select('重读范围', [['', '选择完整句或句段']]);
     for (const [label, targets] of [['完整句', sentences], ['按标点分段', article.retry_segments]]) {
@@ -1178,7 +1174,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
         : time || (finding.audio_url ? '回听对应原声。' : '没有可定位的原声片段。');
       const detail = finding.kind === 'alignment_review'
         ? '转写含该词，但词时间内缺少对应音素。请核对相邻原声。' + description : description;
-      const row = evidenceRow((legacy ? '原始提示 · ' : '') + label + ' · ' + wording, detail, finding.audio_url,
+      const row = evidenceRow(label + ' · ' + wording, detail, finding.audio_url,
         segment && !article.deleted ? () => setTarget(segment) : null);
       demoAction(row, segment, '听句段示范');
       if (segment && finding.audio_url && !article.deleted) {
@@ -1199,40 +1195,12 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       findings.append(row);
     }
 
-    async function refreshTranscript(signal) {
-      preview.replaceChildren(el('p', 'muted', '正在用当前模型重新识别原录音…'));
-      try {
-        const data = await previewTranscript(report.attempt_id, signal);
-        if (signal.aborted) return;
-        const name = data.engine === 'parakeet' ? 'Parakeet' : data.engine;
-        const text = el('p', '', data.text);
-        text.lang = 'en';
-        preview.replaceChildren(el('strong', '', name + ' 复核文本'), text);
-        for (const [finding, note] of checks) {
-          if (!['suspected_omission', 'suspected_substitution'].includes(finding.kind)) continue;
-          const match = data.matches.find(w => w.start_offset === finding.start_offset && w.end_offset === finding.end_offset);
-          if (!match) continue;
-          const heading = note.parentElement.querySelector('.finding-top strong');
-          heading.textContent = name + ' 复核 · ' + match.text + ' 与原文一致';
-          heading.parentElement.after(el('p', 'muted', '原始提示 · ' + findingLabels[finding.kind] + ' · ' +
-            [finding.expected, finding.spoken].filter(Boolean).join(' → ')));
-        }
-      } catch {
-        if (!signal.aborted) preview.replaceChildren(el('p', 'muted', '重新识别未完成，仍可查看原始文本。'));
-      }
-    }
-
     let pending = false;
-    let previewStarted = false;
     evidence.ontoggle = async () => {
       if (!evidence.open || pending) return;
       pending = true;
       reviewRequest = new AbortController();
       const {signal} = reviewRequest;
-      if (legacy && !previewStarted) {
-        previewStarted = true;
-        refreshTranscript(signal);
-      }
       checkStatus.textContent = '正在用 R003 复核转写，可先回听原声…';
       try {
         const result = await reviewIntegrity(report.attempt_id, signal);

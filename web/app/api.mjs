@@ -144,6 +144,3 @@ export const r003Score = (id, official, signal) => request(attemptPath(id) + '/r
 
 export const reviewIntegrity = (id, signal) =>
   request(attemptPath(id) + '/r003?review=true', {method:'POST', signal});
-
-export const previewTranscript = (id, signal) =>
-  request(attemptPath(id) + '/transcript-preview', {method:'POST', signal});

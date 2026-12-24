@@ -38,32 +38,18 @@ def create_injected_speech_app():
 
 
 class SpeechProviderTests(unittest.TestCase):
-    def test_configures_default_and_alternative_locally_without_loading_models(self):
-        from server.asr import LocalAsr
+    def test_only_parakeet_even_with_legacy_settings(self):
+        from server.parakeet import ParakeetAsr
         from server.speech import configured_providers
-        from server.whisper_cpp import WhisperCppAsr
 
         local = Path("local")
-        default = configured_providers(local, {})
-        from server.parakeet import ParakeetAsr
-        self.assertIsInstance(default.asr, ParakeetAsr)
-        self.assertEqual(default.asr.directory, local / "acoustic-research/R003/runtime9/reference-asr")
-        backup = configured_providers(local, {"SPEAKAI_ASR_ENGINE": "faster-whisper"})
-        self.assertIsInstance(backup.asr, LocalAsr)
-        self.assertEqual(backup.asr.directory, local / "models/asr/faster-whisper-base.en")
-        alternate = configured_providers(local, {
-            "SPEAKAI_ASR_ENGINE": "whisper.cpp",
-            "SPEAKAI_ASR_MODEL": "alternate/ggml-new.en.bin",
-            "SPEAKAI_ASR_CLI": "alternate/whisper-cli.exe",
-            "SPEAKAI_KOKORO_DIR": "alternate/kokoro",
-        })
-        self.assertIsInstance(alternate.asr, WhisperCppAsr)
-        self.assertEqual(alternate.asr.weights, Path("alternate/ggml-new.en.bin"))
-        self.assertEqual(alternate.asr.executable, Path("alternate/whisper-cli.exe"))
-        self.assertEqual(alternate.demo._model_files[0].parent, Path("alternate/kokoro"))
-        self.assertIs(alternate.pauses, default.pauses)
-        with self.assertRaisesRegex(ValueError, "SPEAKAI_ASR_ENGINE"):
-            configured_providers(local, {"SPEAKAI_ASR_ENGINE": "unknown"})
+        for engine in ("", "faster-whisper", "whisper.cpp"):
+            env = {"SPEAKAI_ASR_ENGINE": engine, "SPEAKAI_ASR_MODEL": "legacy"} if engine else {}
+            provider = configured_providers(local, env)
+            self.assertIsInstance(provider.asr, ParakeetAsr)
+            self.assertEqual(provider.asr.directory, local / "acoustic-research/R003/runtime9/reference-asr")
+        custom = configured_providers(local, {"SPEAKAI_ASR_MODEL": "custom"})
+        self.assertEqual(custom.asr.directory, Path("custom"))
 
     def test_alternative_transcription_only_assigns_valid_single_word_times(self):
         from server.asr import Word
