@@ -130,6 +130,13 @@ class FirstReadingApiTests(unittest.TestCase):
             status, reading = post_recording(port, first, sample)
             self.assertEqual(status, 201)
             self.assertEqual(reading["version_id"], first["version_id"])
+            saved_url = "/api/attempts/" + reading["attempt_id"]
+            before = request(port, "GET", saved_url)[1]
+            status, preview = request(port, "POST", saved_url + "/transcript-preview")
+            self.assertEqual(status, 200)
+            self.assertEqual(preview["text"], reading["transcript"])
+            self.assertIn("read", [w["text"] for w in preview["matches"]])
+            self.assertEqual(request(port, "GET", saved_url)[1], before)
             self.assertNotEqual(reading["version_id"], edit["version_id"])
             self.assertEqual(len(reading["findings"]), 1)
             finding = reading["findings"][0]

@@ -411,6 +411,16 @@ class ReadingAttempts:
     def audio_path(self, attempt_id: str) -> Path:
         return self._directory / attempt_id / "reading.wav"
 
+    def preview_transcript(self, report, version):
+        result = self._asr.transcribe(self.audio_path(report["attempt_id"]))
+        reference = _reference(version)
+        if report["scope"] in ("sentence", "selection"):
+            reference = [w for w in reference if report["start_offset"] <= w.start and w.end <= report["end_offset"]]
+        stable = _trace_alignment(reference, result.words).stable_matches
+        spans = _timed_word_spans(version["body"], reference, result.words, stable, report["duration_seconds"])
+        return {"engine": result.engine["engine"], "text": result.text,
+                "matches": [span for _, span in spans]}
+
     def review_saved(self, report, version):
         reference = _reference(version)
         if report["scope"] in ("sentence", "selection"):

@@ -542,6 +542,20 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             raise HTTPException(404, "找不到这次朗读。")
         return _read_report(report, store)
 
+    @api.post("/api/attempts/{attempt_id}/transcript-preview")
+    def transcript_preview(attempt_id: str, store: Store, response: Response) -> dict:
+        response.headers["Cache-Control"] = "no-store"
+        report = get_attempt(attempt_id, store)
+        version = get_article(report["article_id"], store, report["version_id"])
+        try:
+            return attempts.preview_transcript(report, version)
+        except FileNotFoundError:
+            raise HTTPException(404, "找不到原录音。")
+        except RecordingError as error:
+            raise HTTPException(422, str(error)) from error
+        except AsrUnavailable as error:
+            raise HTTPException(503, str(error)) from error
+
     @api.get("/api/attempts/{attempt_id}/r003")
     @api.post("/api/attempts/{attempt_id}/r003")
     def acoustic_score(attempt_id: str, store: Store, request: Request, response: Response,
