@@ -24,8 +24,6 @@ export const getRetries = id => request(attemptPath(id) + '/retries');
 export const deleteArticle = id => request(articlePath(id), { method: 'DELETE' });
 export const restoreArticle = id => request(articlePath(id) + '/restore', { method: 'POST' });
 export const getPronunciation = (id, signal) => request(attemptPath(id) + '/pronunciation', { signal });
-export const getPronunciadaReference = (id, signal) => request(attemptPath(id) + '/pronunciada', { signal });
-export const requestPronunciadaReference = (id, signal) => request(attemptPath(id) + '/pronunciada', { method: 'POST', signal });
 export const analyzePronunciation = (id, signal) => request(attemptPath(id) + '/pronunciation', { method: 'POST', signal });
 
 export function getInsights(id, version, signal, firstId) {

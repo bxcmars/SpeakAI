@@ -221,14 +221,13 @@ class ShadowAssessmentTests(unittest.TestCase):
 
 
 class ShadowLifecycleTests(unittest.IsolatedAsyncioTestCase):
-    async def test_reopening_the_app_recreates_the_closed_queue(self):
+    async def test_product_never_starts_research_queue(self):
         from server.main import create_app
 
-        with TemporaryDirectory() as folder, patch.dict(os.environ, {"SPEAKAI_PRONUNCIADA_SHADOW": "1"}):
+        with TemporaryDirectory() as folder, patch.dict(os.environ, {
+                "SPEAKAI_PRONUNCIADA_SHADOW": "1", "SPEAKAI_PRONUNCIADA_REFERENCE": "1"}):
             local = Path(folder)
             app = create_app(local / "test.sqlite3", local_directory=local)
             async with app.router.lifespan_context(app):
-                first = app.state.shadow
-            async with app.router.lifespan_context(app):
-                self.assertIsNot(app.state.shadow, first)
-                self.assertEqual(app.state.shadow._runner.submit(lambda: 7).result(), 7)
+                self.assertFalse(hasattr(app.state, "shadow"))
+                self.assertFalse(hasattr(app.state, "learning"))

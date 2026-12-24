@@ -104,35 +104,13 @@ $shell = (Get-Process -Id $PID).Path
 python -B tests/verify_model_switch.py $shell
 ```
 
-## Pronunciada 影子评测与学习参考
+## Pronunciada 独立实验
 
-在 Windows 的 `SpeakAI` Python 3.12 环境使用固定 Pronunciada 1.3.0、ZIPA FP16 与 CPU 两线程。已有 PR #22 缓存可直接使用。安装命令只为本机影子子进程准备独立包目录，检查 wheel 和权重的 SHA-256。
+应用不创建或恢复 Pronunciada 评测队列，已移除报告入口和旧接口。即使环境中仍有 SPEAKAI_PRONUNCIADA_SHADOW 或 SPEAKAI_PRONUNCIADA_REFERENCE，日常启动、录音和查看报告也不会调用该模型。
 
-```powershell
-conda activate SpeakAI
-python -B -m experiments.pronunciation.prepare_pronunciada --verify-only
-```
+保留 local/models/pronunciada 下的权重和共享运行库，以及 local/reports/pronunciada 下的 practice、shadow 和各轮实验回执。不要清理共享依赖。可手动运行 `python -B -m experiments.pronunciation.prepare_pronunciada --verify-only` 核对本机资源。独立实验与显式执行的 Windows 离线自检仍可使用模型。[实验与许可](../experiments/pronunciation/pronunciada-evaluation.md) · [历史评测规则](../experiments/pronunciation/pronunciada-product-review.md)
 
-缓存缺失时，用下面的命令从固定来源下载和安装到 `local/models/pronunciada`。也可将已准备好的缓存拷贝到另一台 Windows 电脑。缓存完整时日常评分可离线运行。 [模型来源与许可证](../experiments/pronunciation/pronunciada-evaluation.md#数据来源和版本)
-
-```powershell
-python -B -m experiments.pronunciation.prepare_pronunciada
-$env:SPEAKAI_PRONUNCIADA_SHADOW = '1'
-.\scripts\start-local.ps1
-```
-
-如果服务使用了另一个 `SPEAKAI_LOCAL_DIR`，可把 `SPEAKAI_PRONUNCIADA_CACHE` 设到已有模型缓存的绝对路径。录音保存后，在该服务数据目录的 `reports/pronunciada/shadow/<录音ID>.json` 检查回执。`queued` 表示已排队，服务重启会重新读取本数据库中仍排队的记录。`complete` 表示已生成模型结果，`scoring` 还会列出单次录音的可用性和原因。`skipped` 或 `failed` 提供跳过或失败原因。通过质量检查的数值仍是影子结果。正式报告与学习记录使用现有评分和回退。
-
-默认在「朗读训练 → 发音分析」点击「获取学习参考」才分析当前录音。单句文章的首次朗读可以使用完整短句参考，首读身份和重读关联保持不变。按需回执保存在 `reports/pronunciada/practice`。点开可回听音素下的跟练入口，可听目标词示范并重读整句。「学习记录 → 专项训练」可直接核听有疑问的句段，在当前浏览器跳过或恢复建议。时间有疑问的词只提示核听。
-
-设为 `SPEAKAI_PRONUNCIADA_REFERENCE=0` 可关闭学习参考。仅开启影子模式时，网页不会显示影子回执。开发者如需沿用提交录音后自动评测的模式，可使用以下设置。
-
-```powershell
-$env:SPEAKAI_PRONUNCIADA_REFERENCE = '1'
-.\scripts\start-local.ps1
-```
-
-完整短句限 5–20 词及 0.8–15 秒，每个目标词都需有有效音素。文章使用连续词界划分互不重叠的窗口，逐词剔除原生漏词、缺时间或无有效音素的词，再以有效音素数加权汇总词分。至少三个合格窗口、覆盖至少 70% 的原文词时才显示已覆盖部分的学习参考。v3 回执保存起止采样、词索引、跨句停顿和耗时，接口从原始结果复算核对。v1、v2 文章回执保留在本机，需重新提交录音生成新分窗。学习参考不进入正式成绩、综合分、雷达或历史成绩。
+## 朗读证据复核
 
 首读报告和同一版本的重读报告可分别回听疑似漏读、替换以及词时间有疑问的片段。遇到存在多条等价对齐路径的相邻转写，服务会按需用本机 HuBERT 和词典复核。缺少模型时保留转写，日志中查找 `Independent anchor review unavailable`。旧库读取时按原录音和已保存的转写临时复查，不重写历史报告。[六条真人录音](../experiments/pronunciation/pronunciada-acceptance/README.md) · [本轮复现与限制](../experiments/pronunciation/pronunciada-reading-review.md)
 

@@ -28,7 +28,7 @@ class Element extends EventTarget {
 
 const basis = { source: 'independent_human_ratings' };
 
-async function showReport(t, result, attempt = {}, reference = undefined) {
+async function showReport(t, result, attempt = {}) {
   const previousDocument = globalThis.document;
   globalThis.document = {
     createElement: tag => new Element(tag),
@@ -41,17 +41,20 @@ async function showReport(t, result, attempt = {}, reference = undefined) {
   });
   t.mock.method(globalThis, 'fetch', async url => {
     if (url.endsWith('/r003')) return Response.json(attempt.r003 || {status:'idle', engine:'R003.9'});
-    if (url.endsWith('/pronunciada')) return new Response(JSON.stringify(reference ?? { status: 'disabled' }));
     assert.equal(url, '/api/attempts/current/pronunciation');
     return new Response(JSON.stringify({
       status: 'evidence', phones: [], scores: null, score_status: 'unavailable', ...result,
     }));
   });
-  const panel = acousticPanel({ attempt_id: 'current', scope: 'sentence', ...attempt }, () => {});
+  const panel = acousticPanel({ attempt_id: 'current', scope: 'sentence', ...attempt }, attempt.playClip ?? (() => {}));
   t.after(panel.close);
+  assert.ok(panel.section.children.some(c => c.className === 'r003'));
+  assert.ok(!panel.section.children.some(c => c.className === 'pronunciada-reference'));
+  assert.ok(!globalThis.fetch.mock.calls.some(c => c.arguments[0].includes('/pronunciada')));
   await setImmediate();
+  if (attempt.correction) return panel.section.children.find(child => child.className === 'r003-correction');
   if (attempt.r003) return panel.section.children.find(child => child.className === 'r003').children[1];
-  return panel.section.children.find(child => child.className === (reference ? 'pronunciada-reference' : 'acoustic-results'));
+  return panel.section.children.find(child => child.className === 'acoustic-results');
 }
 
 const chart = report => report.children.find(child => child.classList.has('radar-chart'));
@@ -60,87 +63,35 @@ const scoreLabels = report => report.children.find(child => child.tagName === 'd
   .map(cell => cell.children.map(node => node.textContent));
 const notes = report => report.children.filter(node => node.tagName === 'p').map(node => node.textContent).join(' ');
 
-test('reference scores identify their scope and never create a formal radar', async t => {
-  const reference = await showReport(t, {}, {scope: 'article'}, {status: 'ready', scope: 'article', method: 'covered_article_words_native_v2',
-    coverage: {covered_words: 35, target_words: 50},
-    dimensions: {pronunciation_accuracy: {tier: 'reference', score: 81}, overall: {tier: 'unavailable'}}});
-  assert.match(notes(reference), /学习参考/);
-  assert.match(notes(reference), /覆盖 70.0%/);
-  assert.match(notes(reference), /35\s*\/\s*50/);
-  assert.deepEqual(scoreLabels(reference), [['已覆盖片段的发音准确度', '81.0 / 100']]);
-  assert.equal(Boolean(chart(reference)), false);
-});
-
-test('a withheld Pronunciada result shows a grounded reason without numerical scores', async t => {
-  const reference = await showReport(t, {}, {}, {status: 'unavailable', scope: 'short_sentence', reason: 'reference_mismatch', dimensions: {}});
-  assert.match(notes(reference), /原文/);
-  assert.equal(scoreLabels(reference), undefined);
-});
-
-test('missing scope, method, coverage or formal basis cannot surface a score', async t => {
-  for (const metadata of [{}, {scope: 'article', method: 'covered_article_words_native_v2'},
-    {scope: 'article', method: 'covered_article_words_native_v2', coverage: {covered_words: 34, target_words: 50}},
-    {scope: 'short_sentence', method: 'short_accuracy_affine_v1'},
-    {scope: 'short_sentence', method: 'covered_article_words_native_v2'}]) {
-    const reference = await showReport(t, {}, {scope: 'article'}, {status: 'ready', ...metadata,
-      dimensions: {pronunciation_accuracy: {tier: 'reference', score: 80}}});
-    assert.equal(scoreLabels(reference), undefined);
-  }
-  const formal = await showReport(t, {score_status: 'validated', score_scope: 'article',
-    scores: {scope: 'article', calibration_id: 'article', overall: 89, basis: {overall: basis}}});
+test('reports keep the R003 panel and phoneme evidence without a second scoring service', async t => {
+  const formal = await showReport(t, {score_status: 'validated', score_scope: 'short_sentence',
+    scores: {scope: 'short_sentence', calibration_id: 'article', overall: 89, basis: {overall: basis}}});
   assert.equal(scoreLabels(formal), undefined);
 });
 
-test('two eligible abilities and a calibrated overall score do not produce a radar chart', async t => {
-  const report = await showReport(t, {
-    score_scope: 'short_sentence', score_status: 'validated',
-    scores: { scope: 'short_sentence', calibration_id: 'calibrated',
-      pronunciation_accuracy: 84, overall: 78, dimensions: { vowels: 64, consonants: 93, fluency: 88 },
-      basis: { pronunciation_accuracy: basis, overall: basis, vowels: basis, consonants: { source: 'asr' }, fluency: basis },
-    },
-  });
-  assert.equal(Boolean(chart(report)), false);
-  assert.deepEqual(scoreLabels(report), [['发音准确度', '84.0 / 100'], ['综合得分', '78.0 / 100'], ['元音', '64.0 / 100']]);
-  assert.match(notes(report), /至少 3 项/);
+test('R003 cues use this attempt audio and skip invalid time windows', async t => {
+  const playClip = t.mock.fn();
+  const panel = await showReport(t, {}, {correction:true, playClip, r003:{
+    status:'ready', engine:'R003.44', reference_score:87.04, replay:[
+      {word:'read',seconds:[1.2,1.9]}, {word:'after',seconds:[2,1]},
+    ],
+  }});
+  assert.equal(panel.children.length, 2);
+  assert.match(notes(panel), /R003.*复听/);
+  panel.children[1].onclick();
+  assert.deepEqual(playClip.mock.calls[0].arguments, ['/api/attempts/current/audio#t=1.2,1.9', '复听 read']);
 });
 
-test('the radar uses exactly three eligible axes and explains the excluded dimension', async t => {
-  const report = await showReport(t, {
-    score_scope: 'short_sentence', score_status: 'validated', score_axis_reasons: { overall: 'outside_feature_range' },
-    scores: { scope: 'short_sentence', calibration_id: 'calibrated',
-      pronunciation_accuracy: 84, overall: 101, dimensions: { vowels: 64, consonants: 93, prosody: 83 },
-      basis: { pronunciation_accuracy: basis, overall: basis, vowels: basis, consonants: basis, prosody: basis },
-    },
-  });
-  assert.deepEqual(chartLabels(chart(report)), ['发音准确度', '元音', '辅音']);
-  assert.match(notes(report), /综合得分.*校准范围/);
+test('no suggested replay differs from unavailable evidence', async t => {
+  const r003 = {status:'ready', engine:'R003.9', reference_score:83, replay:[]};
+  const panel = await showReport(t, {}, {correction:true, r003});
+  assert.match(notes(panel), /已覆盖.*未发现/);
 });
 
-test('the calibrated overall score is displayed separately from the three radar axes', async t => {
-  const report = await showReport(t, {
-    score_scope: 'short_sentence', score_status: 'validated',
-    scores: { scope: 'short_sentence', calibration_id: 'calibrated',
-      pronunciation_accuracy: 0, overall: 100, dimensions: { vowels: 64, consonants: 93 },
-      basis: { pronunciation_accuracy: basis, overall: basis, vowels: basis, consonants: basis },
-    },
-  });
-  assert.deepEqual(chartLabels(chart(report)), ['发音准确度', '元音', '辅音']);
-  assert.deepEqual(scoreLabels(report), [
-    ['发音准确度', '0.0 / 100'], ['综合得分', '100.0 / 100'], ['元音', '64.0 / 100'], ['辅音', '93.0 / 100'],
-  ]);
-});
-
-test('non-numeric and out-of-range scores are omitted even with a calibration basis', async t => {
-  const report = await showReport(t, {
-    score_scope: 'short_sentence', score_status: 'validated',
-    scores: { scope: 'short_sentence', calibration_id: 'calibrated',
-      pronunciation_accuracy: '84', overall: -1, dimensions: { vowels: null, consonants: 101 },
-      basis: { pronunciation_accuracy: basis, overall: basis, vowels: basis, consonants: basis },
-    },
-  });
-  assert.equal(Boolean(chart(report)), false);
-  assert.equal(scoreLabels(report), undefined);
-  assert.match(notes(report), /暂无经过校准的发音分数/);
+test('legacy score without evidence does not imply all words are correct', async t => {
+  const r003 = {status:'ready', engine:'R003.44', reference_score:83};
+  const panel = await showReport(t, {}, {correction:true, r003});
+  assert.match(notes(panel), /缺少.*词级证据/);
 });
 
 test('an article without its own calibration still shows evidence coverage and playback', async t => {
@@ -150,33 +101,13 @@ test('an article without its own calibration still shows evidence coverage and p
     phones: [{ word: 'read', expected_phone: 'r', start_seconds: 1, end_seconds: 1.2, audio_url: '/audio/phone' }],
   });
   assert.equal(Boolean(chart(report)), false);
-  assert.match(notes(report), /整篇.*校准/);
+  assert.doesNotMatch(notes(report), /校准|评分|分数/);
   assert.match(notes(report), /有音素证据 3 \/ 4 词/);
   const details = report.children.find(child => child.tagName === 'details');
   assert.equal(details.children[1].children[2].children[1].textContent, '回听音素');
 });
 
-test('an unvalidated result exposes the short-sentence calibration fallback', async t => {
-  const report = await showReport(t, {
-    score_scope: 'short_sentence', score_reason: 'short_sentence_calibration_required',
-    scores: { scope: 'short_sentence', calibration_id: 'calibrated',
-      pronunciation_accuracy: 84, overall: 78, dimensions: { vowels: 64, consonants: 93 },
-      basis: { pronunciation_accuracy: basis, overall: basis, vowels: basis, consonants: basis },
-    },
-  });
-  assert.equal(Boolean(chart(report)), false);
-  assert.equal(scoreLabels(report), undefined);
-  assert.match(notes(report), /短句.*校准/);
-});
-
-test('an out-of-scope report explains the complete sentence, word count and duration limits', async t => {
-  const report = await showReport(t, { score_scope: 'short_sentence', score_reason: 'short_sentence_out_of_scope' });
-  assert.match(notes(report), /完整句/);
-  assert.match(notes(report), /20 个词或数字/);
-  assert.match(notes(report), /15 秒/);
-});
-
-test('an unscored report gives observed word rate, measured pauses and evidence exclusions', async t => {
+test('an unscored report gives observed word rate, measured pauses without a second score explanation', async t => {
   const report = await showReport(t, {
     score_scope: 'short_sentence', score_reason: 'insufficient_acoustic_coverage',
     score_exclusions: ['insufficient_paired_phones', 'unknown_backend_code'],
@@ -186,7 +117,7 @@ test('an unscored report gives observed word rate, measured pauses and evidence 
   });
   assert.match(notes(report), /识别词速 30\.0 词\/分钟/);
   assert.match(notes(report), /停顿总时长 0\.85 秒/);
-  assert.match(notes(report), /配对的音素证据不足/);
+  assert.doesNotMatch(notes(report), /音素证据不足|给出分数/);
   assert.doesNotMatch(notes(report), /unknown_backend_code/);
 });
 

@@ -46,9 +46,9 @@ SpeakAI 是面向英语学习者的本地文章朗读教练。学生导入自己
 
 正式网页已接通文章库、朗读训练、学习记录和示范音逐词高亮。本机 Windows 已实际断开外网，使用 R02、R08 作为 Edge 模拟麦克风输入跑通一轮新练习，并在断网期间重启、核对两轮回放。正式页的实体麦克风与同学电脑部署仍待复现。[正式网页运行说明](server/README.md#正式网页) · [前端验收](design-qa.md)
 
-Pronunciada 1.3.0 FP16 可随本机首读和重练运行影子模式，回执写入 `local/reports/pronunciada/shadow/`。可选的学习参考在「朗读训练 → 查看朗读报告 → 发音分析」展示符合条件的完整短句发音准确度，或文章已覆盖片段的发音准确度和词数。正式数值按逐维独立验证结果审查启用。开发者已完成六条端到端录音。[模型准备与学习参考](server/README.md#pronunciada-影子评测与学习参考) · [六条真人验收](experiments/pronunciation/pronunciada-acceptance/README.md) · [评分产品化审查](experiments/pronunciation/pronunciada-product-review.md)
+朗读报告使用 R003 按需评分和 HuBERT 音素证据。Pronunciada 只保留作独立实验对照，日常服务不加载模型、不提交评测，也不读取历史回执。[对照实验说明](server/README.md#pronunciada-独立实验) · [六条真人验收](experiments/pronunciation/pronunciada-acceptance/README.md) · [评分产品化审查](experiments/pronunciation/pronunciada-product-review.md)
 
-遇到转写和音素时间不一致的提示，在「待改进内容」回听上下文，再打开同一句重读报告中的「首读」和「重读」。重读转写匹配只说明识别结果，不能凭此判断发音改善。学习参考默认关闭，正式评分仍待验证。[漏词复查、独立说话者与长文实测](experiments/pronunciation/pronunciada-reading-review.md)
+遇到转写和音素时间不一致的提示，在「待改进内容」回听上下文，再打开同一句重读报告中的「首读」和「重读」。重读转写匹配只说明识别结果，不能凭此判断发音改善。R003 正式评分默认关闭，独立验证和人工审查仍有缺口。[漏词复查、独立说话者与长文实测](experiments/pronunciation/pronunciada-reading-review.md)
 
 [Pronunciada 与 CROTTC-IF 离线实验命令](experiments/pronunciation/crottc/run.md)仅供独立研究。日常安装和朗读流程不加载 CROTTC-IF。
 
