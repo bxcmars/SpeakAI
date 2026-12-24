@@ -7,6 +7,7 @@ from typing import Protocol
 
 from .asr import LocalAsr, Transcription
 from .demo import DEFAULT_DEMO_VOICE, DemoAudio, DemoVoice
+from .parakeet import ParakeetAsr
 from .pauses import Anchor, analyze_pauses
 from .whisper_cpp import WhisperCppAsr
 
@@ -33,14 +34,16 @@ def configured_providers(local: Path, environment: Mapping[str, str]) -> SpeechP
     def location(variable: str, default: str) -> Path:
         return Path(environment[variable]) if environment.get(variable) else local / default
 
-    engine = (environment.get("SPEAKAI_ASR_ENGINE") or "faster-whisper").strip().lower()
+    engine = (environment.get("SPEAKAI_ASR_ENGINE") or "parakeet").strip().lower()
     asr: Transcriber
-    if engine == "faster-whisper":
+    if engine == "parakeet":
+        asr = ParakeetAsr(location("SPEAKAI_ASR_MODEL", "acoustic-research/R003/runtime9/reference-asr"))
+    elif engine == "faster-whisper":
         asr = LocalAsr(location("SPEAKAI_ASR_MODEL", "models/asr/faster-whisper-base.en"))
     elif engine == "whisper.cpp":
         asr = WhisperCppAsr(location("SPEAKAI_ASR_CLI", "tools/asr/b5907/Release/whisper-cli.exe"),
                             location("SPEAKAI_ASR_MODEL", "models/asr/ggml-base.en.bin"))
     else:
-        raise ValueError("SPEAKAI_ASR_ENGINE 支持 faster-whisper 或 whisper.cpp。")
+        raise ValueError("SPEAKAI_ASR_ENGINE 支持 parakeet、faster-whisper 或 whisper.cpp。")
     demo = DemoAudio(location("SPEAKAI_KOKORO_DIR", "models/tts/kokoro"), local / "audio/demo")
     return SpeechProviders(asr, demo, analyze_pauses)

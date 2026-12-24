@@ -34,7 +34,7 @@ SpeakAI 是面向英语学习者的本地文章朗读教练。学生导入自己
 
 ## 当前阶段
 
-仓库准备的 PR 已合并。已完成核心模型初测，文章库后端在独立分支通过本机验收。应用示范音首选 Kokoro ONNX。两套 ASR 引擎已完成六条真人样例的对照，按本批预设朗读稿计算，faster-whisper 暂为后续主流程首选。R02 的漏读回放和 R06 的扩展回放已通过人工核听。R01 的 `aloud` 误识别与 10 dB 白噪声下的漏检保留为回归样例。声学初测已对照 R02、R06 的人工停顿标注，Silero VAD 检出两处，WebRTC VAD 在本次设置下未检出。句间停顿暂用 Silero。MFA 的 R02、R06 两处 `/f/` 回放通过核听。R07 的 `van` 词首人工选区与 MFA 的音素区间相隔 110 毫秒，HuBERT 的候选帧落在选区内，最高概率类别为 `W`。音素实验先保留可回听证据和人工区间。[TTS 实验指南](experiments/tts/README.md) · [ASR 实验指南](experiments/asr/README.md) · [实践进展记录](docs/progress.md) · [文章库实施计划](docs/superpowers/plans/2026-12-04-article-library.md)
+仓库准备的 PR 已合并。已完成核心模型初测，文章库后端在独立分支通过本机验收。应用示范音首选 Kokoro ONNX。默认使用本机 Parakeet TDT 0.6B v2 INT8 转写，保留两种 Whisper 引擎供手动切换和实验对照。[配置与切换](server/README.md#更换本机语音模型)。R02 的漏读回放和 R06 的扩展回放已通过人工核听。R01 的 `aloud` 误识别与 10 dB 白噪声下的漏检保留为回归样例。声学初测已对照 R02、R06 的人工停顿标注，Silero VAD 检出两处，WebRTC VAD 在本次设置下未检出。句间停顿暂用 Silero。MFA 的 R02、R06 两处 `/f/` 回放通过核听。R07 的 `van` 词首人工选区与 MFA 的音素区间相隔 110 毫秒，HuBERT 的候选帧落在选区内，最高概率类别为 `W`。音素实验先保留可回听证据和人工区间。[TTS 实验指南](experiments/tts/README.md) · [ASR 实验指南](experiments/asr/README.md) · [实践进展记录](docs/progress.md) · [文章库实施计划](docs/superpowers/plans/2026-12-04-article-library.md)
 
 文章库 PR #3 已合并。第 4 阶段的首句示范和 R02、R06 漏读回放均已通过人工核听。真人重练 R08 已关联 R02，重启后两轮录音和报告均能访问。用户确认 R08 原声中的 `aloud after class` 完整清楚，两套本机引擎仍将 `aloud` 转写为 `a lot`。R08 保留为 ASR 误识别回归样例。[本机播放步骤](server/README.md#按句播放示范音) · [首读步骤](server/README.md#上传首读并回听疑似漏词) · [重读步骤](server/README.md#重读原文句段并对照首读) · [重练 PR #6](https://github.com/bxcmars/SpeakAI/pull/6)
 

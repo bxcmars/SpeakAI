@@ -1,6 +1,7 @@
 import { lastDemo } from './activity.mjs';
-import { demoUrl, getArticle, getAttempt, getDemoTrack, getRetries, listArticles, wordDemoUrl } from './api.mjs';
-import { addLesson, reviewControl } from './coach.mjs';
+import { matches, reviewNote } from './integrity.mjs';
+import { reviewIntegrity, demoUrl, getArticle, getAttempt, getDemoTrack, getRetries, listArticles, wordDemoUrl } from './api.mjs';
+import { reviewControl } from './coach.mjs';
 import { listeningRanges, retrySummary } from './practice.mjs';
 import { acousticPanel } from './acoustic.mjs';
 import { countReadingTokens, findRetrySegment, formatDate, readingParts, routeFor } from './model.mjs';
@@ -330,9 +331,14 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   let acoustic;
   let retryChoice;
   let clipQueue = [];
+  let clipTarget;
+  let replayFocus;
 
   function stopPlayback(except) {
-    if (except !== clip) clipQueue = [];
+    if (except !== clip) {
+      clipQueue = [];
+      focusReplay(null);
+    }
     for (const audio of workspace.querySelectorAll('audio')) {
       if (audio !== except) audio.pause();
     }
@@ -437,6 +443,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   }
 
   function paintText() {
+    focusReplay(null);
     dismissReview();
     markers = [];
     wordButtons = [];
@@ -509,14 +516,35 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     activeWord?.removeAttribute('aria-current');
     activeWord = node;
     activeWord?.setAttribute('aria-current', 'true');
-    syncSentence(node && textRanges.find(range => range.node === node));
+    if (!replayFocus) syncSentence(node && textRanges.find(range => range.node === node));
     if (node) reveal(node);
   }
 
-  async function playClip(url, label, word, host = evidence, remaining = [], rate = 1) {
+  function focusReplay(target) {
+    if (replayFocus === target && !target) return;
+    if (replayFocus) paintDemoWord(null);
+    replayFocus = target;
+    if (!target) {
+      syncSentence(null);
+      return;
+    }
+    const row = textRanges.findIndex(part => part.start <= target.start && target.start < part.end);
+    if (row < 0) return;
+    const active = wordRange(row, target.start, target.end);
+    if (!active) return;
+    syncSentence(target);
+    const painted = paintDemoWord(active);
+    reveal(painted);
+    const rect = painted.getBoundingClientRect();
+    if (rect.bottom < 0 || rect.top > window.innerHeight) body.scrollIntoView({ block: 'center' });
+  }
+
+  async function playClip(url, label, word, host = evidence, remaining = [], rate = 1, target = null) {
     if (!url || recorder?.capturing()) return;
     if (host !== review) dismissReview();
     stopPlayback(clip);
+    clipTarget = target;
+    focusReplay(target);
     clipQueue = remaining;
     if (clip.parentElement !== host) host.append(clipStatus, clip);
     clip.setAttribute('aria-label', label);
@@ -550,7 +578,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     scrubber.value = hasDuration ? demoAudio.currentTime : 0;
     scrubber.disabled = !hasDuration || recorder?.capturing();
     const item = demoQueue[demoIndex];
-    if (!activeWord) syncSentence(playing ? item : null);
+    if (!activeWord && !replayFocus) syncSentence(playing ? item : null);
   }
 
   function syncSentence(part) {
@@ -564,6 +592,18 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     }
   }
 
+  function wordRange(row, start, end) {
+    let tail = row;
+    while (textRanges[tail]?.end < end) tail += 1;
+    const first = textRanges[row];
+    const last = textRanges[tail];
+    if (!first || !last || first.start > start || start >= end || end > last.end) return;
+    const range = document.createRange();
+    range.setStart(first.node.firstChild, characters.slice(first.start, start).join('').length);
+    range.setEnd(last.node.firstChild, characters.slice(last.start, end).join('').length);
+    return { range, start, end, row, tail };
+  }
+
   function mapDemoWords() {
     demoWordRanges = [];
     if (!demoTrack?.words.length) return;
@@ -572,14 +612,8 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       const start = demoTrack.segment.start + word.start_offset;
       const end = demoTrack.segment.start + word.end_offset;
       while (textRanges[row]?.end <= start) row += 1;
-      let tail = row;
-      while (textRanges[tail]?.end < end) tail += 1;
-      const first = textRanges[row];
-      const last = textRanges[tail];
-      if (!first || !last || first.start > start || start >= end || end > last.end) continue;
-      const range = document.createRange();
-      range.setStart(first.node.firstChild, characters.slice(first.start, start).join('').length);
-      range.setEnd(last.node.firstChild, characters.slice(last.start, end).join('').length);
+      const active = wordRange(row, start, end);
+      if (!active) continue;
       const previous = demoWordRanges.at(-1);
       // Bridge tiny gaps in the visual cue only, never across missing words.
       if (previous && word.start_seconds - previous.until <= 0.12 &&
@@ -587,7 +621,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
           !/[a-z]/i.test(demoTrack.segment.text.slice(previous.word.end_offset, word.start_offset))) {
         previous.until = word.start_seconds;
       }
-      demoWordRanges.push({ word, range, until: word.end_seconds, start, end, row, tail });
+      demoWordRanges.push({ word, until: word.end_seconds, ...active });
     }
   }
 
@@ -879,12 +913,15 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   });
   clip.addEventListener('play', () => {
     if (recorder.capturing()) clip.pause();
-    else stopPlayback(clip);
+    else {
+      stopPlayback(clip);
+      if (clipTarget !== replayFocus) focusReplay(clipTarget);
+    }
   });
   clip.addEventListener('ended', () => {
     highlightWord(null);
     const next = clipQueue.shift();
-    if (next && clip.isConnected) playClip(next.url, next.label, undefined, clip.parentElement, clipQueue, next.rate ?? 1);
+    if (next && clip.isConnected) playClip(next.url, next.label, undefined, clip.parentElement, clipQueue, next.rate ?? 1, next.target);
   });
   clip.addEventListener('pause', () => highlightWord(null));
 
@@ -972,28 +1009,38 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     row.append(listen);
   }
 
-  function coach(item, phone) {
-    const word = demoWords.find(w => w.start === phone.start_offset && w.end === phone.end_offset);
-    if (!word || !phone.audio_url) return;
-    const tip = el('details', 'practice-cue');
-    tip.append(el('summary', '', '跟练 ' + word.text));
-    tip.append(el('p', 'muted', '先听示范，再回听原声。声学候选只供核对，不能据此判定错音。'));
-    demoAction(tip, word, '听单词示范', acoustic.section);
-    addLesson(tip, phone.expected_phone, word.text, voiceSelect, playClip,
-      article.deleted ? null : () => wordDemoUrl(article, word, voiceSelect.value), phone.audio_url);
+  function coach(item, {word, cue}) {
+    const [a, b] = cue.seconds;
+    const original = '/api/attempts/' + encodeURIComponent(activeReport.attempt_id) + '/audio#t=' + a + ',' + b;
+    const actions = el('div', 'correction-actions');
+    const demo = button('标准示范', 'volume', 'button secondary slim');
+    const hear = button('回听原声', 'play', 'button secondary slim');
+    const compare = button('示范与原声对比', 'play', 'button secondary slim');
+    const retry = button('重新跟读', 'reset', 'button primary slim practice-retry');
     const sentence = sentences.find(s => s.start <= word.start && word.end <= s.end);
-    if (sentence && !article.deleted) {
-      const jump = button('重读整句', 'reset', 'button secondary slim practice-retry');
-      jump.disabled = Boolean(recorder.busy() || recorder.dirty());
-      jump.addEventListener('click', () => {
-        if (!recorder.busy() && !recorder.dirty()) setTarget(sentence);
-      });
-      tip.append(jump);
-    }
-    item.append(tip);
+    const label = '原声 · ' + word.text;
+    const play = (url, title, queue = []) => playClip(url, title, undefined, acoustic.section, queue, 1, word);
+    demo.onclick = () => play(wordDemoUrl(article, word, voiceSelect.value), '标准示范 · ' + word.text);
+    hear.onclick = () => play(original, label);
+    compare.onclick = () => play(wordDemoUrl(article, word, voiceSelect.value), '标准示范 · ' + word.text,
+      [{url:original, label, target:word}]);
+    retry.disabled = Boolean(recorder.busy() || recorder.dirty());
+    retry.onclick = () => {
+      if (recorder.busy() || recorder.dirty()) return;
+      stopPlayback();
+      setTarget(sentence);
+      focusReplay(word);
+    };
+    if (!article.deleted) actions.append(demo, compare);
+    actions.append(hear);
+    if (!article.deleted && sentence && canRetry(sentence)) actions.append(retry);
+    item.append(actions);
   }
 
+  let reviewRequest;
   function renderReport() {
+    reviewRequest?.abort();
+    evidence.ontoggle = null;
     evidence.append(clipStatus, clip);
     acoustic?.close();
     acoustic?.section.remove();
@@ -1002,6 +1049,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     clipQueue = [];
     clip.pause();
     clip.hidden = true;
+    clipTarget = null;
     clip.removeAttribute('src');
     clipStatus.textContent = '';
     reports.replaceChildren();
@@ -1092,6 +1140,10 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
         link('进入专项训练', routeFor('records', { view: 'practice', attempt: first.attempt_id }), 'target', 'button secondary slim'));
     }
 
+    const checkStatus = el('p', 'muted');
+    checkStatus.setAttribute('role', 'status');
+    const checks = new Map();
+    findings.append(checkStatus);
     if (!activeReport.findings?.length) findings.append(el('p', 'muted', '本次转写没有标出疑似朗读问题。'));
     else findings.append(el('p', 'muted', '漏读、替换、增读、重复均为转写提示，请回听核对，不计入发音分。'));
 
@@ -1131,12 +1183,60 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
           undefined, row, [{ url: finding.audio_url, label: '2 / 2 · 原声上下文' }], 0.75);
         row.append(slow);
       }
+      const check = el('p', 'muted');
+      checks.set(finding, check);
+      row.append(check);
+      check.hidden = Boolean(finding.user_disputed);
       reviewControl(row, report, finding, () => {
+        check.hidden = Boolean(finding.user_disputed);
         updateReviewCount();
         if (activeReport === report && root.isConnected) paintText();
       });
       findings.append(row);
     }
+
+    let pending = false;
+    evidence.ontoggle = async () => {
+      if (!evidence.open || pending) return;
+      pending = true;
+      reviewRequest = new AbortController();
+      const {signal} = reviewRequest;
+      checkStatus.textContent = '正在用 R003 复核转写，可先回听原声…';
+      try {
+        const result = await reviewIntegrity(report.attempt_id, signal);
+        if (signal.aborted) return;
+        if (result.status !== 'reviewed') {
+          checkStatus.textContent = result.status === 'busy'
+            ? '本机正在评测，请稍后重新展开复核。'
+            : 'R003 暂无可用证据，本轮仅显示转写提示。';
+          return;
+        }
+        evidence.ontoggle = null;
+        const {events, anchors} = result;
+        const used = new Set();
+        for (const [finding, note] of checks) {
+          const event = events.find(e => matches(finding, e));
+          if (event) used.add(event);
+          note.textContent = reviewNote(finding, event, anchors);
+        }
+        checkStatus.textContent = 'ASR 与 R003 已复核 · ' + anchors.length + ' 个词有声学定位，' +
+          events.length + ' 处 R003 内容提示。';
+        for (const event of events) {
+          if (used.has(event)) continue;
+          const [a,b] = event.seconds;
+          const title = 'R003 · ' + findingLabels['suspected_' + event.kind] + ' · ' +
+            [event.expected, event.heard].filter(Boolean).join(' → ');
+          const extra = event.phone === 'phones_sparse' || event.phone === 'conflicting_phones'
+            ? reviewNote(null, event, anchors) : '仅为 R003 转写对齐提示，请回听核对。';
+          findings.append(evidenceRow(title, a.toFixed(2) + '–' + b.toFixed(2) + ' 秒 · ' + extra,
+            report.audio_url + '#t=' + a + ',' + b));
+        }
+      } catch {
+        if (!signal.aborted) checkStatus.textContent = '声学复核未完成，保留原转写提示。重新展开可重试。';
+      } finally {
+        pending = false;
+      }
+    };
 
     const analysis = activeReport.pause_analysis;
     if (analysis?.pauses?.length) {
@@ -1177,8 +1277,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       }
       findings.append(row);
     }
-    acoustic = acousticPanel(activeReport, (url, label) => playClip(url, label, undefined, acoustic.section),
-      { coach });
+    acoustic = acousticPanel(activeReport, { words: demoWords, coach });
     aside.append(acoustic.section);
     if (!article.deleted) aside.append(practice);
     aside.append(evidence);
@@ -1220,7 +1319,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   left.append(recorder.panel);
   track({
     dirty: recorder.dirty, busy: recorder.busy,
-    close() { acoustic?.close(); stopPlayback(); cancelAnimationFrame(frame); recorder.close(); },
+    close() { reviewRequest?.abort(); acoustic?.close(); stopPlayback(); cancelAnimationFrame(frame); recorder.close(); },
   });
   setMode('follow');
   const saved = route.action === 'listen' && !retryTarget ? lastDemo() : null;

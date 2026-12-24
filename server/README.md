@@ -66,7 +66,9 @@ node tests/verify_frontend.mjs (Get-Process -Id $PID).Path '<Edge 可执行文�
 
 ## 更换本机语音模型
 
-默认语音识别使用 faster-whisper。已有 whisper.cpp Windows CPU CLI 和对应 GGML 权重时，在启动服务的 PowerShell 中切换。服务重启后，新的录音报告会标出实际使用的引擎与模型。
+默认使用 R003 已准备的 NVIDIA Parakeet TDT 0.6B v2 INT8，复用本机 sherpa-onnx 2.0.4 和词表，Windows x64、Python 3.12、CPU 四线程。录音和示范逐词定位使用同一引擎。词尾时间根据相邻标记估算。缺少资源或清单校验失败时会报错，不会自动切换到 Whisper。历史报告保留原转写和引擎标识。
+
+已有 whisper.cpp Windows CPU CLI 和对应 GGML 权重时，在启动服务的 PowerShell 中切换。服务重启后，新的录音报告会标出实际使用的引擎与模型。
 
 ```powershell
 conda activate SpeakAI
@@ -78,18 +80,20 @@ $env:SPEAKAI_ASR_ENGINE = 'whisper.cpp'
 
 | 变量 | 含义与默认值 |
 | --- | --- |
-| `SPEAKAI_ASR_ENGINE` | `faster-whisper` 或 `whisper.cpp` |
-| `SPEAKAI_ASR_MODEL` | faster-whisper 使用 CTranslate2 模型目录 `local/models/asr/faster-whisper-base.en`，含权重、配置、tokenizer 和词表。whisper.cpp 使用 `local/models/asr/ggml-base.en.bin` |
+| `SPEAKAI_ASR_ENGINE` | 默认 `parakeet`，备用 `faster-whisper` 或 `whisper.cpp` |
+| `SPEAKAI_ASR_MODEL` | Parakeet 默认目录为 `local/acoustic-research/R003/runtime9/reference-asr`，包含 inventory.json 和对应模型、词表及运行库。faster-whisper 使用 CTranslate2 模型目录 `local/models/asr/faster-whisper-base.en`，含权重、配置、tokenizer 和词表。whisper.cpp 使用 `local/models/asr/ggml-base.en.bin` |
 | `SPEAKAI_ASR_CLI` | whisper.cpp 的 CLI，默认为 `local/tools/asr/b5907/Release/whisper-cli.exe`。随发行包提供的 DLL 保持在原目录 |
 | `SPEAKAI_KOKORO_DIR` | Kokoro ONNX 权重和音色文件目录，默认为 `local/models/tts/kokoro` |
 
-切回 faster-whisper 时，先停止当前服务。在原来的 PowerShell 中执行下面的命令，再启动服务。下一份新录音应显示 `faster-whisper / base.en`。
+手动启用备用 faster-whisper 时，先停止当前服务。在原来的 PowerShell 中执行下面的命令，再启动服务。下一份新录音应显示 `faster-whisper / base.en`。
 
 ```powershell
 $env:SPEAKAI_ASR_ENGINE = 'faster-whisper'
 $env:SPEAKAI_ASR_MODEL = $null
 .\scripts\start-local.ps1
 ```
+
+恢复默认时清除 `$env:SPEAKAI_ASR_ENGINE` 和 `$env:SPEAKAI_ASR_MODEL`，然后重启服务。启动器使用本机默认资源目录，自定义模型路径仅适用于直接运行服务。
 
 ASR、示范音和停顿分析分别由 `server/speech.py` 组合。ASR 输入为 16 kHz 单声道 PCM WAV，输出转写、可选词时间和模型标识。词时间统一用秒，缺乏可靠位置时保留转写及整段回放。示范音提供可播放的 WAV，音色和权重变动会更新缓存标识。停顿分析读取同一 PCM 和可用词锚点。音素分析使用本机 HuBERT ONNX、MFA 英语词典和已有的可靠词时间，原声片段从同一 PCM 截取。
 

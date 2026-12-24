@@ -15,6 +15,11 @@ def _recorded_model(report: dict) -> dict | None:
     for name in ("engine", "version", "model", "device", "language", "word_timing"):
         if not isinstance(model.get(name), str) or not model[name]:
             return None
+    if model["engine"] == "parakeet":
+        if (model.get("decoding") != "greedy_search" or model.get("compute_type") != "int8"
+                or type(model.get("threads")) is not int or model["threads"] < 1):
+            return None
+        return model
     if any(type(model.get(name)) is not int or model[name] < 1 for name in ("beam_size", "threads")):
         return None
     if model["engine"] == "faster-whisper":

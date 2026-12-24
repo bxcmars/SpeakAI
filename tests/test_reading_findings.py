@@ -10,7 +10,8 @@ from test_first_reading_api import post_recording, recording_fixture
 
 
 def create_findings_test_app():
-    from server.asr import LocalAsr, Transcription, Word
+    from server.asr import Transcription, Word
+    from server.parakeet import ParakeetAsr
     from server.main import app
 
     def transcribe(_engine, recording):
@@ -37,7 +38,7 @@ def create_findings_test_app():
             words[10] = Word("notice", 4.8, 5.4)
         return Transcription(text, tuple(words), {"engine": "fixture"})
 
-    LocalAsr.transcribe = transcribe
+    ParakeetAsr.transcribe = transcribe
     return app
 
 

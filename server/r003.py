@@ -32,11 +32,14 @@ def replay_cues(words, duration=None):
                 continue
             # Match the passage reader's contextual word window.
             a, b = round(max(0, a - .12), 4), round(min(duration, b + .12), 4)
-        cues.append({"word": word["word"], "seconds": [a, b]})
+        cue = {"word": word["word"], "seconds": [a, b]}
+        if type(word.get("index")) is int and word["index"] >= 0:
+            cue["reference_index"] = word["index"]
+        cues.append(cue)
     return cues
 
 
-def passage_replay(lab, audio_hash, text, version, receipt=None):
+def passage_replay(lab, audio_hash, text, version, receipt=None, *, review=None):
     # Older app scores omitted the receipt path. Only look them up on report
     # open, never while enumerating history or rerunning the model.
     runs = lab / "passage34/runs"
@@ -55,6 +58,8 @@ def passage_replay(lab, audio_hash, text, version, receipt=None):
                     and measurement["wave_sha256"] == audio_hash
                     and measurement["acoustic_version"] == "speakai-en-" + SHORT
                     and measurement["model"] == "speakai-en-article-R003.40"):
+                if review is not None:
+                    review.update(measurement)
                 words = (w for g in measurement["segments"] for w in g["word_evidence"])
                 return replay_cues(words, measurement["audio"]["seconds"])
         except (OSError, ValueError, KeyError, TypeError):
@@ -62,10 +67,11 @@ def passage_replay(lab, audio_hash, text, version, receipt=None):
     return None
 
 
-def predict(root, audio, text, engine, version):
+def predict(root, audio, text, engine, version, *, review=None):
     lab = root / "acoustic-research/R003"
     python = root / "cache/E032/venv/Scripts/python.exe"
-    script = lab / ("runtime9/coach.py" if engine == SHORT else "passage44.py")
+    passage_script = "passage.py" if review is not None else "passage44.py"
+    script = lab / ("runtime9/coach.py" if engine == SHORT else passage_script)
     if not python.is_file() or not script.is_file():
         return {"status": "missing_model"}
     with TemporaryDirectory(dir=root) as tmp:
@@ -73,10 +79,20 @@ def predict(root, audio, text, engine, version):
         ref.write_text(text, encoding="utf-8")
         args = (["--wav", audio, "--text=" + text] if engine == SHORT else
                 ["assess", "--wav", audio, "--text-file", ref, "--version", str(version)])
-        run = subprocess.run([python, "-B", "-X", "utf8", script, *args], cwd=root.parent,
-                             capture_output=True, timeout=1800, check=True,
-                             env={**os.environ, "HF_HUB_OFFLINE": "1", "PYTHONUTF8": "1"})
+        command = [python, "-B", "-X", "utf8", script, *args]
+        env = {**os.environ, "HF_HUB_OFFLINE": "1", "PYTHONUTF8": "1"}
+        run = subprocess.run(command, cwd=root.parent, capture_output=True, timeout=1800, env=env)
+        if review is not None and run.returncode and b"CUDA out of memory" in run.stderr:
+            run = subprocess.run([*command, "--device", "cpu"], cwd=root.parent,
+                                 capture_output=True, timeout=1800, env=env)
+        run.check_returncode()
     raw = json.loads(run.stdout)
+    if review is not None:
+        if engine == SHORT and raw.get("model") == "speakai-en-" + SHORT:
+            review.update(raw)
+        elif engine == PASSAGE and raw.get("receipt"):
+            passage_replay(lab, sha256(audio.read_bytes()).hexdigest(), text, version, raw["receipt"], review=review)
+        return {"status": "reviewed" if review else "withheld"}
     if engine == SHORT:
         if raw.get("model") != "speakai-en-" + SHORT or raw.get("state") != "research_only":
             return {"status": "withheld", "reason": raw.get("reason")}
@@ -98,7 +114,7 @@ def predict(root, audio, text, engine, version):
     return {"status": "ready", "reference_score": score, **details}
 
 
-def assessment(root, audio, report, body, official=None, *, history=False):
+def assessment(root, audio, report, body, official=None, *, history=False, review=False):
     if not audio.is_file():
         return {"status": "missing_audio"}
     if report["scope"] in ("sentence", "selection"):
@@ -119,10 +135,14 @@ def assessment(root, audio, report, body, official=None, *, history=False):
     if not history and not _lock.acquire(blocking=False):
         return meta | {"status": "busy"}
     try:
-        if official is None and not path.exists():
+        if not review and official is None and not path.exists():
             return meta | {"status": "idle"}
         audio_bytes = audio.read_bytes()
         key = sha256(audio_bytes + text.encode() + json.dumps(meta).encode()).hexdigest()
+        if review:
+            from .integrity import check
+            offset = start + len(body[start:end]) - len(body[start:end].lstrip())
+            return check(root, audio, text, report, engine, key, offset)
         saved = json.loads(path.read_bytes()) if path.exists() else {}
         if not valid_receipt(saved, engine) or saved.get("key") != key or any(
                 saved.get(k) != v for k, v in meta.items() if k != "official_score"):

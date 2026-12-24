@@ -334,7 +334,7 @@ def _review_candidates(reference, spoken, alignment, duration):
 
 
 def review_alignment(report, reference, spoken, alignment, wav, reviewer):
-    if not reviewer or report["asr"].get("engine") != "faster-whisper":
+    if not reviewer or report["asr"].get("engine") not in ("parakeet", "faster-whisper"):
         return
     duration = report["duration_seconds"]
     candidates = list(_review_candidates(reference, spoken, alignment, duration))

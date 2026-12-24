@@ -44,8 +44,8 @@ const env = {
   ...process.env,
   SPEAKAI_LOCAL_DIR: data,
   SPEAKAI_DB_PATH: join(data, 'speakai.sqlite3'),
-  SPEAKAI_ASR_ENGINE: 'faster-whisper',
-  SPEAKAI_ASR_MODEL: join(root, 'local/models/asr/faster-whisper-base.en'),
+  SPEAKAI_ASR_ENGINE: 'parakeet',
+  SPEAKAI_ASR_MODEL: join(root, 'local/acoustic-research/R003/runtime9/reference-asr'),
   SPEAKAI_KOKORO_DIR: join(root, 'local/models/tts/kokoro'),
 };
 
@@ -371,21 +371,10 @@ async function verifyShortSentenceScoring() {
       await page.evaluate('location.hash = ' + JSON.stringify('#training?attempt=' + analysis.id));
       await until(() => page.evaluate('document.querySelector(".report-content select")?.value === '
         + JSON.stringify(analysis.id)), 'selected official short-sentence report');
-      await page.waitFor('.acoustic-panel .acoustic-results p');
-      const metrics = Object.keys(analysis.result.scores?.basis ?? {});
-      assert.equal(await page.has('.acoustic-results .radar-chart, .acoustic-panel .score-grid'), false);
-      assert.ok(await page.has('.r003-correction'));
-      assert.doesNotMatch(await page.evaluate('document.querySelector(".acoustic-results").textContent'), /评分|分数|校准/);
-      if (!metrics.length) {
-        await page.click('.acoustic-details summary');
-        await page.click('.acoustic-details .finding button');
-        await until(() => page.evaluate('document.querySelector(".acoustic-panel .clip-player")?.currentTime > 0'), 'real short phone replay');
-        await page.click('.practice-cue summary');
-        await page.click('.practice-cue button');
-        await until(() => page.evaluate('Array.from(document.querySelectorAll(".acoustic-panel audio")).some(a => a.src.includes("/words/") && a.currentTime > 0)'), 'target demo');
-      }
-      await page.evaluate('document.querySelector(".acoustic-details[open]")?.removeAttribute("open"); '
-        + 'document.querySelector(".acoustic-panel").scrollIntoView({block: "center"}); true');
+      await page.waitFor('.r003-correction');
+      assert.equal(await page.has('.acoustic-details, .acoustic-panel .score-grid'), false);
+      assert.doesNotMatch(await page.evaluate('document.querySelector(".r003-correction").textContent'), /评分|分数|校准|HuBERT/);
+      await page.evaluate('document.querySelector(".acoustic-panel").scrollIntoView({block: "center"}); true');
       await page.screenshot('official-short-' + label);
     }
     return { officialFallback: fallback.utterance, fallbackReason: fallback.result.score_reason,
@@ -618,8 +607,13 @@ try {
     assert.equal(await page.evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     await page.screenshot('mobile-review');
     await page.viewport(1440, 900);
-    await page.click('.word-review .next-review');
-    assert.doesNotMatch(await page.evaluate('document.querySelector(".word-review strong").textContent'), /aloud/);
+    const markerCount = await page.evaluate('document.querySelectorAll(".inline-word.needs-review").length');
+    assert.ok(markerCount >= 1);
+    assert.equal(await page.has('.word-review .next-review'), markerCount > 1);
+    if (markerCount > 1) {
+      await page.click('.word-review .next-review');
+      assert.doesNotMatch(await page.evaluate('document.querySelector(".word-review strong").textContent'), /aloud/);
+    }
     await page.click('.word-review .icon-button');
     assert.equal(await page.has('.integrity-panel[open]'), false);
     await page.waitFor('.acoustic-panel .correction-title');
@@ -640,18 +634,10 @@ try {
     await until(() => page.evaluate('document.querySelector(".findings audio")?.playbackRate === 0.75 && !document.querySelector(".findings audio").paused'), 'slow demo');
     await until(() => page.evaluate('document.querySelector(".findings audio")?.src.includes("/findings/") && document.querySelector(".findings audio").currentTime > 0'), 'original context');
     assert.equal(await page.evaluate('document.querySelector(".findings audio").playbackRate'), 1);
-    await page.waitFor('.acoustic-panel > button:not(:disabled)');
-    await page.click('.acoustic-panel > button');
-    await page.waitFor('.acoustic-panel .acoustic-results > p');
+    await page.waitFor('.r003-correction');
+    assert.equal(await page.has('.acoustic-panel > button, .acoustic-details'), false);
     const pronunciation = await (await fetch(base + '/api/attempts/' + id + '/pronunciation')).json();
-    assert.equal(pronunciation.scores, null);
-    if (existsSync(join(data, 'models', 'pronunciation'))) {
-      assert.equal(pronunciation.status, 'evidence');
-      assert.ok(pronunciation.phones.length > 0);
-      await page.click('.acoustic-details summary');
-      await page.click('.acoustic-details .finding button');
-      await until(() => page.evaluate('document.querySelector(".acoustic-panel .clip-player")?.currentTime > 0'), 'phone excerpt replay');
-    }
+    assert.equal(pronunciation.status, 'not_analyzed');
     await page.evaluate('history.back(); true');
     await page.waitFor('.today-retry');
     await page.evaluate('history.forward(); true');
@@ -732,6 +718,9 @@ try {
     await until(() => page.evaluate('Boolean(document.querySelector(".inline-word[aria-current]"))'), 'word synchronization');
     await page.evaluate('document.querySelector(".report-content audio").pause()');
     await page.screenshot('training');
+    // Exercise overflow even when a short report fits with the findings collapsed.
+    await page.click('.integrity-panel > summary');
+    await page.waitFor('.integrity-panel[open] .finding');
     const scroll = await page.evaluate(`(() => {
       const feedback = document.querySelector('.feedback');
       const positions = () => [window.scrollY, ...Array.from(document.querySelectorAll('.reader,.recorder'),
@@ -772,6 +761,9 @@ try {
     await page.click('.record-kinds button:last-child');
     await page.click('.record-row .record-practice');
     await page.waitFor('.insight-chart');
+    // The successful retry can resolve the only omission. Use the unretried reading for queue actions.
+    await page.evaluate("(() => {const s=document.querySelector('.insight-controls select:last-child');s.value=" +
+      JSON.stringify(secondId) + ";s.dispatchEvent(new Event('change'));})()");
     await page.waitFor('.recommendation-list .finding a');
     assert.match(await page.evaluate('document.querySelector(".recommendation-list").textContent'), /疑似漏读/);
     await page.click('.mark-focus');

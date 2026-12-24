@@ -67,6 +67,26 @@ export function retrySummary(first, retry) {
     + ' 处。转写匹配不能证明发音正确。';
 }
 
+// HuBERT offsets are absolute. R003 indices start at the recorded selection.
+export function replayTarget(words, report, cue) {
+  const normalize = word => word.replaceAll('’', "'").toLowerCase();
+  const scoped = words.filter(w => w.start >= (report.start_offset ?? 0) && w.end <= (report.end_offset ?? Infinity));
+  const matches = w => normalize(w.text) === normalize(cue.word);
+  if (Number.isInteger(cue.start_offset)) {
+    return scoped.find(w => w.start === cue.start_offset && w.end === cue.end_offset);
+  }
+  if (!cue.word || !Array.isArray(cue.seconds)) return;
+  const candidates = scoped.filter(matches);
+  if (candidates.length === 1) return candidates[0];
+  // Cached cues may predate reference_index. Never default to the first occurrence.
+  const [start, end] = cue.seconds;
+  const timed = candidates.filter(w => report.word_timings?.some(t =>
+    t.start_offset === w.start && t.end_offset === w.end && t.start_seconds < end && start < t.end_seconds));
+  if (timed.length === 1) return timed[0];
+  const indexed = scoped[cue.reference_index];
+  if (indexed && (timed.length ? timed : candidates).includes(indexed)) return indexed;
+}
+
 // A missing word has no word timing. Only use its own recorded context.
 export function listeningRanges(report, characters) {
   const words = report?.word_timings ?? [];

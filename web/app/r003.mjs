@@ -11,7 +11,30 @@ const messages = {
 
 export const axisNames = {accuracy:'准确度', completion:'完整度', fluency:'流利度', prosody:'韵律'};
 
-export function scorePanel(id, signal, playClip, chart, correction) {
+const exercises = {
+  accuracy: '选一句慢速跟读，对照示范听清每个词的起音和收尾，再按原速读一遍。',
+  completion: '边看原文边回听，核对短词和句尾是否读全，再把整句连起来读。',
+  fluency: '先按意思把长句分成几小段，每段一口气读完，再连起来读，尽量减少段内停顿。',
+  prosody: '先听一句示范，找出重读的词，再模仿轻重变化和句尾的语调。'
+};
+
+export function practiceAdvice(axes, data, word) {
+  const limited = data.warnings?.length || data.coverage?.[0] < data.coverage?.[1];
+  const scope = limited ? '本次仅供局部参考。' : '';
+  const ranked = axes.map(([key, value]) => [key, Number(value.toFixed(1))])
+    .sort((a, b) => a[1] - b[1]);
+  const review = word ? '先对照示范回听「' + word + '」，再把它放回原句跟读一遍。' : '';
+  if (ranked.length < 2) return scope + (review ||
+    '本轮可比较的分项不足。先听一句示范，跟读后回放原声，对比重音和停顿。');
+  const [low, value] = ranked[0];
+  const [high, best] = ranked.at(-1);
+  if (value === best) return scope + '本轮各项得分相同。' + (review || '选一句跟读，录下第二遍，与首读对比节奏和发音。');
+  const focus = ranked.filter(([, score]) => score === value).map(([key]) => axisNames[key]).join('和');
+  const summary = axisNames[high] + '得分较高，' + focus + '相对较低。';
+  return scope + summary + (low === 'accuracy' && review ? review : exercises[low]);
+}
+
+export function scorePanel(id, signal, chart, correction, onEvidence) {
   const box = el('div', 'r003');
   const bar = el('div', 'r003-bar');
   const toggle = el('input');
@@ -22,7 +45,8 @@ export function scorePanel(id, signal, playClip, chart, correction) {
   const info = el('button', 'r003-info', 'i');
   info.type = 'button';
   info.setAttribute('aria-label', '正式评分说明');
-  const tip = el('span', 'r003-tip', '仍缺部分独立验证和人工审查凭据，整篇评分误差未知。开启后本轮计入历史成绩，至少三项有效维度可绘制雷达图。关闭后仅保留学习参考分。');
+  const explanation = '仍缺部分独立验证和人工审查凭据，整篇评分误差未知。开启后本轮计入历史成绩，至少三项有效维度可绘制雷达图。关闭后仅保留学习参考分。';
+  const tip = el('span', 'r003-tip', explanation);
   tip.id = 'r003-tip-' + id;
   tip.setAttribute('role', 'tooltip');
   info.setAttribute('aria-describedby', tip.id);
@@ -59,29 +83,15 @@ export function scorePanel(id, signal, playClip, chart, correction) {
       }
       output.append(row);
     }
-    if (correction) renderCorrection(data);
-    status.textContent = data.engine + (data.coverage ? ' · 声学覆盖 ' + data.coverage.join(' / ') + ' 词' : ' · 短句') +
-      (data.warnings?.length ? ' · 部分证据有限，请结合原声核对' : '') + (saved ? ' · 已计入历史成绩' : ' · 参考分不计入历史成绩');
-  }
-
-  function renderCorrection(data) {
-    const cues = Array.isArray(data.replay) ? data.replay.filter(item =>
-      item?.word && Array.isArray(item.seconds) && item.seconds.length === 2 &&
-      item.seconds.every(Number.isFinite) && item.seconds[0] >= 0 && item.seconds[1] > item.seconds[0]) : [];
-    const hint = cues.length ? '建议复听以下词的原声，结合上下文核对发音。'
-      : data.replay?.length === 0 ? '在已覆盖的片段中，未发现需要重点复听的词。'
-      : '本轮缺少可定位的词级证据，可用下方音素辅助分析。';
-    correction.replaceChildren(el('p', 'muted', 'R003 · ' + hint));
-    for (const item of cues) {
-      const [a,b] = item.seconds;
-      const listen = button('复听 ' + item.word + ' · ' + a.toFixed(2) + '–' + b.toFixed(2) + ' 秒', 'play', 'button secondary slim');
-      listen.onclick = () => playClip('/api/attempts/' + encodeURIComponent(id) + '/audio#t=' + a + ',' + b, '复听 ' + item.word);
-      correction.append(listen);
-    }
+    const word = onEvidence?.(data.replay);
+    status.textContent = practiceAdvice(axes, data, word);
+    tip.textContent = explanation + ' ' + data.engine +
+      (data.coverage ? ' · 声学覆盖 ' + data.coverage.join(' / ') + ' 词' : ' · 短句') +
+      (saved ? ' · 已计入历史成绩' : ' · 参考分不计入历史成绩');
   }
 
   async function load(official) {
-    if (!ready) correction?.replaceChildren(el('p', 'muted', '正在读取 R003 发音证据…'));
+    if (!ready) correction?.replaceChildren(el('p', 'muted', '正在读取发音证据…'));
     toggle.disabled = true;
     run.hidden = true;
     status.textContent = official == null ? '正在读取本轮评分…' : ready ? '正在保存…' : '正在本机评测，长文需要更多时间…';
@@ -103,8 +113,8 @@ export function scorePanel(id, signal, playClip, chart, correction) {
     } finally {
       if (!ready && !waiting) correction?.replaceChildren(el('p', 'muted',
         idle
-          ? 'R003 会根据本轮声学证据标出建议复听的词。'
-          : 'R003 暂无可复听片段，可用下方音素辅助分析。'));
+          ? '点击上方按钮，分析本轮需要练习的单词。'
+          : '本轮证据不足，暂时无法定位需要练习的词。'));
       toggle.checked = saved;
       toggle.disabled = waiting;
       run.hidden = ready || waiting;

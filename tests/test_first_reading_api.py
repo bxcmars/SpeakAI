@@ -14,7 +14,8 @@ from test_article_api import SAMPLE, raw_request, request, running_server
 
 
 def create_asr_test_app():
-    from server.asr import LocalAsr, Transcription, Word
+    from server.asr import Transcription, Word
+    from server.parakeet import ParakeetAsr
     from server.main import app
 
     def transcribe(_engine, recording):
@@ -27,7 +28,7 @@ def create_asr_test_app():
         timed = tuple(Word(word, index * 0.5, index * 0.5 + 0.4) for index, word in enumerate(words))
         return Transcription(" ".join(words), timed, {"engine": "fixture"})
 
-    LocalAsr.transcribe = transcribe
+    ParakeetAsr.transcribe = transcribe
     return app
 
 
