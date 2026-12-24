@@ -45,8 +45,12 @@ class SpeechProviderTests(unittest.TestCase):
 
         local = Path("local")
         default = configured_providers(local, {})
-        self.assertIsInstance(default.asr, LocalAsr)
-        self.assertEqual(default.asr.directory, local / "models/asr/faster-whisper-base.en")
+        from server.parakeet import ParakeetAsr
+        self.assertIsInstance(default.asr, ParakeetAsr)
+        self.assertEqual(default.asr.directory, local / "acoustic-research/R003/runtime9/reference-asr")
+        backup = configured_providers(local, {"SPEAKAI_ASR_ENGINE": "faster-whisper"})
+        self.assertIsInstance(backup.asr, LocalAsr)
+        self.assertEqual(backup.asr.directory, local / "models/asr/faster-whisper-base.en")
         alternate = configured_providers(local, {
             "SPEAKAI_ASR_ENGINE": "whisper.cpp",
             "SPEAKAI_ASR_MODEL": "alternate/ggml-new.en.bin",

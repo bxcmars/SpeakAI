@@ -44,8 +44,8 @@ const env = {
   ...process.env,
   SPEAKAI_LOCAL_DIR: data,
   SPEAKAI_DB_PATH: join(data, 'speakai.sqlite3'),
-  SPEAKAI_ASR_ENGINE: 'faster-whisper',
-  SPEAKAI_ASR_MODEL: join(root, 'local/models/asr/faster-whisper-base.en'),
+  SPEAKAI_ASR_ENGINE: 'parakeet',
+  SPEAKAI_ASR_MODEL: join(root, 'local/acoustic-research/R003/runtime9/reference-asr'),
   SPEAKAI_KOKORO_DIR: join(root, 'local/models/tts/kokoro'),
 };
 
@@ -607,8 +607,13 @@ try {
     assert.equal(await page.evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     await page.screenshot('mobile-review');
     await page.viewport(1440, 900);
-    await page.click('.word-review .next-review');
-    assert.doesNotMatch(await page.evaluate('document.querySelector(".word-review strong").textContent'), /aloud/);
+    const markerCount = await page.evaluate('document.querySelectorAll(".inline-word.needs-review").length');
+    assert.ok(markerCount >= 1);
+    assert.equal(await page.has('.word-review .next-review'), markerCount > 1);
+    if (markerCount > 1) {
+      await page.click('.word-review .next-review');
+      assert.doesNotMatch(await page.evaluate('document.querySelector(".word-review strong").textContent'), /aloud/);
+    }
     await page.click('.word-review .icon-button');
     assert.equal(await page.has('.integrity-panel[open]'), false);
     await page.waitFor('.acoustic-panel .correction-title');
@@ -713,6 +718,9 @@ try {
     await until(() => page.evaluate('Boolean(document.querySelector(".inline-word[aria-current]"))'), 'word synchronization');
     await page.evaluate('document.querySelector(".report-content audio").pause()');
     await page.screenshot('training');
+    // Exercise overflow even when a short report fits with the findings collapsed.
+    await page.click('.integrity-panel > summary');
+    await page.waitFor('.integrity-panel[open] .finding');
     const scroll = await page.evaluate(`(() => {
       const feedback = document.querySelector('.feedback');
       const positions = () => [window.scrollY, ...Array.from(document.querySelectorAll('.reader,.recorder'),
@@ -753,6 +761,9 @@ try {
     await page.click('.record-kinds button:last-child');
     await page.click('.record-row .record-practice');
     await page.waitFor('.insight-chart');
+    // The successful retry can resolve the only omission. Use the unretried reading for queue actions.
+    await page.evaluate("(() => {const s=document.querySelector('.insight-controls select:last-child');s.value=" +
+      JSON.stringify(secondId) + ";s.dispatchEvent(new Event('change'));})()");
     await page.waitFor('.recommendation-list .finding a');
     assert.match(await page.evaluate('document.querySelector(".recommendation-list").textContent'), /疑似漏读/);
     await page.click('.mark-focus');
