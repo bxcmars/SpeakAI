@@ -53,7 +53,7 @@ def self_test(directory):
     if (not first["word_timings"] or not retry["word_timings"]
             or retry["first_attempt_id"] != first["attempt_id"] or not store.list_retries(first["attempt_id"])):
         raise RuntimeError("ASR or retry link unavailable")
-    print("OK  Faster-Whisper + SQLite + retry:", first["transcript"], flush=True)
+    print("OK ", first["asr"]["engine"], "+ SQLite + retry:", first["transcript"], flush=True)
     recording = attempts.audio_path(retry["attempt_id"])
     analysis = analyzer.analyze(recording, retry, text)
     if not analysis.get("phones"):

@@ -16,6 +16,10 @@ class ParakeetTests(unittest.TestCase):
         self.assertEqual(word_times(["▁one-two"], [0], 1), [Word("one"), Word("two")])
         self.assertEqual(word_times(["▁one"], [], 1), [])
 
+    def test_bad_token_times_fall_back_to_text_only(self):
+        for times in ([0, float("nan")], [.4, .3], [0, 1], [-.1, .5]):
+            self.assertEqual(word_times(["▁one", "▁two"], times, 1), [])
+
     def test_missing_and_modified_assets_fail_closed(self):
         with TemporaryDirectory() as folder:
             model = ParakeetAsr(Path(folder))

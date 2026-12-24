@@ -1,5 +1,6 @@
 """Offline Parakeet TDT English transcription using the verified R003 int8 bundle."""
 import json
+import math
 import sys
 from pathlib import Path
 from threading import Lock
@@ -14,7 +15,9 @@ _import_lock = Lock()
 
 def word_times(pieces, starts, duration):
     """Join SentencePiece fragments. TDT supplies starts, not measured word ends."""
-    if len(pieces) != len(starts):
+    if (len(pieces) != len(starts)
+            or any(not math.isfinite(t) or not 0 <= t < duration for t in starts)
+            or any(b < a for a, b in zip(starts, starts[1:]))):
         return []
     words = []
     current = ""
