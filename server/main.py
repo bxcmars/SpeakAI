@@ -577,6 +577,23 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             return {"status": "not_analyzed", "phones": [], "scores": None}
         return _current_pronunciation(report, json.loads(raw))
 
+    @api.post("/api/attempts/{attempt_id}/edit-review")
+    def edit_review(attempt_id: str, store: Store) -> dict:
+        from .edit_review import review
+
+        report = get_attempt(attempt_id, store)
+        article = get_article(report["article_id"], store, report["version_id"])
+        audio = attempts.audio_path(attempt_id)
+        if not audio.is_file():
+            raise HTTPException(404, "本机录音文件已移走。")
+        if report.get("duration_seconds", 0) > 90:
+            raise HTTPException(422, "实验复听仅支持 90 秒以内的录音。")
+        try:
+            return {"items": review(local_directory, audio, article["body"], report)}
+        except Exception as error:
+            _LOGGER.exception("Experimental edit review unavailable")
+            raise HTTPException(503, "多路径复听暂不可用。") from error
+
     @api.post("/api/attempts/{attempt_id}/pronunciation")
     def analyze_pronunciation(attempt_id: str, store: Store) -> dict:
         report = get_attempt(attempt_id, store)

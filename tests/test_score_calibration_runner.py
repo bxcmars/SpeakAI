@@ -49,7 +49,7 @@ def _run(directory, manifest, *options):
     stdout, stderr = io.StringIO(), io.StringIO()
     with (patch.object(runner, "PronunciationAnalyzer", _Analyzer),
           patch.dict("os.environ", {"SPEAKAI_ASR_ENGINE": "faster-whisper"}),
-          patch("server.asr.LocalAsr.transcribe") as transcribe,
+          patch("server.parakeet.ParakeetAsr.transcribe") as transcribe,
           patch("experiments.pronunciation.calibrate_app_scores.analyze_pauses", return_value={}),
           redirect_stdout(stdout), redirect_stderr(stderr)):
         transcribe.return_value = Transcription("", (), {"engine": "test"})

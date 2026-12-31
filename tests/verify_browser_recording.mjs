@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
-import { closeSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -17,13 +17,7 @@ const database = join(data, 'db', 'speakai.sqlite3');
 const importFixtures = JSON.parse(execFileSync('python', ['-B', 'tests/document_fixtures.py'], { encoding: 'utf8' }));
 const importedPdf = 'I usually read aloud after class.\n\nIt helps me notice the words I miss.';
 const correctedArticle = 'I usually read aloud after class, It helps me notice the words I miss.';
-for (const [directory, names] of Object.entries({
-  'models/asr/faster-whisper-base.en': ['model.bin', 'config.json', 'tokenizer.json', 'vocabulary.txt'],
-  'models/tts/kokoro': ['kokoro-v1.0.onnx', 'voices-v1.0.bin'],
-})) {
-  mkdirSync(join(data, directory), { recursive: true });
-  for (const name of names) linkSync(join(root, 'local', directory, name), join(data, directory, name));
-}
+mkdirSync(data, { recursive: true });
 
 async function until(check, label, timeout = 15000) {
   const end = Date.now() + timeout;
@@ -64,8 +58,8 @@ async function startServer(label) {
   const child = launch(shell, ['-NoProfile', '-File', join(root, 'tests/start-fixture.ps1'), '-Port', String(port)],
     `${label}.log`, {
       ...process.env, SPEAKAI_LOCAL_DIR: data, SPEAKAI_DB_PATH: database, PYTHONIOENCODING: 'utf-8',
-      SPEAKAI_ASR_ENGINE: 'faster-whisper', SPEAKAI_ASR_MODEL: join(data, 'models/asr/faster-whisper-base.en'),
-      SPEAKAI_KOKORO_DIR: join(data, 'models/tts/kokoro'),
+      SPEAKAI_ASR_ENGINE: 'parakeet', SPEAKAI_ASR_MODEL: join(root, 'local/acoustic-research/R003/runtime9/reference-asr'),
+      SPEAKAI_KOKORO_DIR: join(root, 'local/models/tts/kokoro'),
     });
   try {
     await until(async () => (await fetch(`${base}/api/health`).catch(() => null))?.ok, 'service health');
@@ -207,7 +201,7 @@ try {
     const type = (await fetch(node('preview').src)).headers.get('content-type');
     node('submit').click();
     await status('已保存整篇首读录音和报告');
-    if (!node('first-report').textContent.includes('识别模型 faster-whisper / base.en')) {
+    if (!node('first-report').textContent.includes('识别模型 parakeet / parakeet-tdt-0.6b-v2')) {
       throw new Error('First-reading report did not show its recognizer');
     }
     const id = new URL(location.href).searchParams.get('first_attempt_id');
@@ -243,7 +237,7 @@ try {
     const type = (await fetch(node('preview').src)).headers.get('content-type');
     node('submit').click();
     await status('已保存重读录音和报告');
-    if (!node('retry-reports').textContent.includes('识别模型 faster-whisper / base.en')) {
+    if (!node('retry-reports').textContent.includes('识别模型 parakeet / parakeet-tdt-0.6b-v2')) {
       throw new Error('Retry report did not show its recognizer');
     }
     const id = new URL(location.href).searchParams.get('first_attempt_id');

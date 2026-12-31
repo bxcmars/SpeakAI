@@ -41,6 +41,7 @@ async function showReport(t, result, attempt = {}) {
   });
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     if (url.endsWith('/r003')) return Response.json(attempt.r003 || {status:'idle', engine:'R003.9'});
+    if (url.endsWith('/edit-review')) return Response.json({items:attempt.extra});
     assert.equal(url, '/api/attempts/current/pronunciation');
     if (attempt.uncached && options.method !== 'POST') return Response.json({status:'not_analyzed'});
     return new Response(JSON.stringify({
@@ -146,4 +147,17 @@ test('practice advice compares displayed scores and accounts for limited evidenc
   assert.match(practiceAdvice([], {coverage:[2,6]}), /局部参考.*分项不足/);
   assert.match(practiceAdvice([['accuracy',80.01],['prosody',80.02]], {}), /相同/);
   assert.match(practiceAdvice([], {}, 'read'), /「read」/);
+});
+
+test('multipath replay runs only on request and matches exact word offsets', async t => {
+  const panel = await showReport(t, {}, {
+    words:[{start:4,end:10,text:'thinks'}],
+    extra:[{start:4,end:10,seconds:[1,2]}, {start:6,end:10,seconds:[1,2]}],
+  });
+  const [button,,output] = panel.children.at(-1).children;
+  assert.ok(!fetch.mock.calls.some(c => c.arguments[0].endsWith('/edit-review')));
+  await button.onclick();
+  assert.equal(button.hidden, true);
+  assert.equal(output.children.length, 1);
+  assert.equal(output.children[0].children[0].textContent, 'thinks');
 });

@@ -66,42 +66,17 @@ node tests/verify_frontend.mjs (Get-Process -Id $PID).Path '<Edge 可执行文�
 
 ## 更换本机语音模型
 
-默认使用 R003 已准备的 NVIDIA Parakeet TDT 0.6B v2 INT8，复用本机 sherpa-onnx 2.0.4 和词表，Windows x64、Python 3.12、CPU 四线程。录音和示范逐词定位使用同一引擎。词尾时间根据相邻标记估算。缺少资源或清单校验失败时会报错，不会自动切换到 Whisper。历史报告保留原转写和引擎标识。
+录音和示范逐词定位只使用本机 NVIDIA Parakeet TDT 0.6B v2 INT8（sherpa-onnx 2.0.4，CPU 四线程），模型不可用时不切换引擎。词尾时间为估计值。
 
-已有 whisper.cpp Windows CPU CLI 和对应 GGML 权重时，在启动服务的 PowerShell 中切换。服务重启后，新的录音报告会标出实际使用的引擎与模型。
+启动器使用默认目录。直接运行服务时可用 `SPEAKAI_ASR_MODEL` 指定 Parakeet 目录（默认 `local/acoustic-research/R003/runtime9/reference-asr`），用 `SPEAKAI_KOKORO_DIR` 指定示范音目录（默认 `local/models/tts/kokoro`）。请清除旧的 `SPEAKAI_ASR_ENGINE` 和对应模型路径后重启。
 
-```powershell
-conda activate SpeakAI
-$env:SPEAKAI_ASR_ENGINE = 'whisper.cpp'
-.\scripts\start-local.ps1
-```
-
-可在启动前用以下环境变量指定已经准备好的本机文件。相对路径按项目根目录解释。建议将一份新权重放在独立目录，再修改路径并重启。
-
-| 变量 | 含义与默认值 |
-| --- | --- |
-| `SPEAKAI_ASR_ENGINE` | 默认 `parakeet`，备用 `faster-whisper` 或 `whisper.cpp` |
-| `SPEAKAI_ASR_MODEL` | Parakeet 默认目录为 `local/acoustic-research/R003/runtime9/reference-asr`，包含 inventory.json 和对应模型、词表及运行库。faster-whisper 使用 CTranslate2 模型目录 `local/models/asr/faster-whisper-base.en`，含权重、配置、tokenizer 和词表。whisper.cpp 使用 `local/models/asr/ggml-base.en.bin` |
-| `SPEAKAI_ASR_CLI` | whisper.cpp 的 CLI，默认为 `local/tools/asr/b5907/Release/whisper-cli.exe`。随发行包提供的 DLL 保持在原目录 |
-| `SPEAKAI_KOKORO_DIR` | Kokoro ONNX 权重和音色文件目录，默认为 `local/models/tts/kokoro` |
-
-手动启用备用 faster-whisper 时，先停止当前服务。在原来的 PowerShell 中执行下面的命令，再启动服务。下一份新录音应显示 `faster-whisper / base.en`。
-
-```powershell
-$env:SPEAKAI_ASR_ENGINE = 'faster-whisper'
-$env:SPEAKAI_ASR_MODEL = $null
-.\scripts\start-local.ps1
-```
-
-恢复默认时清除 `$env:SPEAKAI_ASR_ENGINE` 和 `$env:SPEAKAI_ASR_MODEL`，然后重启服务。启动器使用本机默认资源目录，自定义模型路径仅适用于直接运行服务。
-
-ASR、示范音和停顿分析分别由 `server/speech.py` 组合。ASR 输入为 16 kHz 单声道 PCM WAV，输出转写、可选词时间和模型标识。词时间统一用秒，缺乏可靠位置时保留转写及整段回放。示范音提供可播放的 WAV，音色和权重变动会更新缓存标识。停顿分析读取同一 PCM 和可用词锚点。音素分析使用本机 HuBERT ONNX、MFA 英语词典和已有的可靠词时间，原声片段从同一 PCM 截取。
+ASR、示范音和停顿分析分别由 `server/speech.py` 组合。ASR 输入为 16 kHz 单声道 PCM WAV，输出转写、可选词时间和模型标识。词时间统一用秒，缺乏可靠位置时保留转写及整段回放。示范音提供可播放的 WAV，音色和权重变动会更新缓存标识。停顿分析仅使用 faster-whisper 包内的 Silero VAD，不加载 Whisper 转写模型。停顿分析读取同一 PCM 和可用词锚点。音素分析使用本机 HuBERT ONNX、MFA 英语词典和已有的可靠词时间，原声片段从同一 PCM 截取。
 
 浏览器能比较首读疑似漏读和重练的识别状态。跨模型重练会标出识别模型变更，避免把转写差异直接解读为朗读变化。比较方案时，在相同人工参考和同一 PCM 下分别查看识别错误率、可用词时间覆盖率和处理时间。发音诊断走独立人工标注与误报验证。
 
 云端增强属于可选的未来接入方案。若采用云端，使用同一输入输出约定及验收样例，发送录音前由用户授权，凭证只从后端本机配置读取。
 
-使用已有 R02、R08 复跑 Windows 端到端换模。脚本在隔离数据库中依次使用两套本机 ASR，复核旧报告、原声、重读关联和示范缓存。
+使用已有 R02、R08 复跑 Windows 端到端测试。脚本在隔离数据库中确认两种旧引擎配置均使用 Parakeet，复核旧报告、原声、重读关联和示范缓存。
 
 ```powershell
 $shell = (Get-Process -Id $PID).Path
@@ -295,3 +270,9 @@ python -B tests/verify_pause_feedback.py $shell $edge
 运行依赖本机 local/cache/E032/venv/Scripts/python.exe、local/acoustic-research/R003/runtime9/coach.py、passage44.py 和相应冻结资源。命令行使用这套解释器分别运行 coach.py --verify 和 passage44.py verify 检查环境。模型、录音和回执无需上传。应用在 reading.wav 旁存 r003.json，按录音、原文版本、范围和评分口径复用。整篇研究程序还会在 R003/passage34 下保存独立的本机研究回执，清除应用记录不会清理研究目录。
 
 基线 12a8a6ef9c6cdb1e8f33875b4b94f904f44aa9e9。Windows 本机 GPU 环境，node --test tests/test*.mjs 通过 30 项，SpeakAI Python -B -m unittest discover -s tests 分别加 -p test_*api.py 和 -p test_r003.py 通过 27 和 2 项。隔离数据库用测试转写器和真实评分器上传 SpeechOcean762 000030012（88.91，直接调用约 43 秒）及 natural/210.wav（88.01，69/69 词，约 28 秒）。POST /api/attempts/{id}/r003?official=false、true，GET 复读，再 POST false，确认参考分保持、正式分随开关保存和清除。待复核本人录音、安卓真机新开关及同学电脑部署。
+
+## 多路径复听（实验）
+
+在发音纠正区手动启动，仅推荐最多三个回听位置，不写入报告或成绩。支持不超过 90 秒、200 词且已有词级时间的录音。缺音可能误报，不能据此认定读错。
+
+本机需准备 CUDA、`local/cache/E032/venv/Scripts/python.exe`（含 PyTorch、Transformers、NumPy、Numba）、`local/acoustic-research/HuPER-20261224/huper_recognizer`（[HuPER Recognizer](https://huggingface.co/huper29/huper_recognizer)）和 `local/models/pronunciation/mfa/english_us_arpa.dict`。权重和词典的 SHA-256 见 `server/edit_worker.py`。仅离线加载，缺少依赖时原有评分仍可用。
