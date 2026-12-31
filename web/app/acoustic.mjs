@@ -1,5 +1,5 @@
 import { scorePanel } from './r003.mjs';
-import { analyzePronunciation, getPronunciation } from './api.mjs';
+import { editReview, analyzePronunciation, getPronunciation } from './api.mjs';
 import { phoneLesson, replayTarget } from './practice.mjs';
 import { el, panel } from './ui.mjs';
 
@@ -107,7 +107,37 @@ export function acousticPanel(report, {words = [], coach} = {}) {
     show(cues?.length && !targets?.length ? null : targets);
     return targets?.[0]?.word.text;
   }
+  const extra = el('div', 'r003-correction');
+  const trigger = el('button', 'button secondary slim', '多路径复听（实验）');
+  trigger.type = 'button';
+  const output = el('div', 'r003-correction');
+  output.setAttribute('aria-live', 'polite');
+  trigger.onclick = async () => {
+    trigger.disabled = true;
+    output.replaceChildren(el('p', 'muted', '正在本机分析，首次加载可能需要一分钟…'));
+    try {
+      const {items} = await editReview(report.attempt_id, signal);
+      if (signal.aborted) return;
+      output.replaceChildren();
+      for (const cue of items) {
+        const word = words.find(w => w.start === cue.start && w.end === cue.end);
+        if (!word) continue;
+        const item = el('div', 'finding');
+        item.append(el('strong', '', word.text));
+        coach?.(item, {word, cue});
+        output.append(item);
+      }
+      if (!output.children.length) output.append(el('p', 'muted', '没有可定位的复听片段。'));
+      trigger.hidden = true;
+    } catch (error) {
+      if (signal.aborted) return;
+      output.replaceChildren(el('p', 'muted', report.duration_seconds > 90
+        ? '实验复听仅支持 90 秒以内的录音。' : '多路径复听暂不可用，原有分析仍可使用。'));
+      trigger.disabled = false;
+    }
+  };
+  extra.append(trigger, el('p', 'muted', '最多推荐 3 个词。缺音误报较多，请对照原声核听，不计入成绩。'), output);
   section.append(scorePanel(report.attempt_id, signal, abilityChart, correction, onEvidence),
-    el('h3', 'correction-title', '发音纠正'), correction);
+    el('h3', 'correction-title', '发音纠正'), correction, extra);
   return { section, close: () => lifecycle.abort() };
 }
