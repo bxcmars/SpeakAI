@@ -14,7 +14,8 @@ def review(local, audio, text, report):
     if not 0 <= start < end <= len(text) or not report.get("word_timings"):
         return []
     python = local / "cache/E032/venv/Scripts/python.exe"
-    if not _busy.acquire(blocking=False):
+    # Another tab may already be analyzing a recording. Serialize GPU use.
+    if not _busy.acquire(timeout=125):
         raise RuntimeError("review busy")
     try:
         env = dict(os.environ, PYTHONPATH="", PYTHONNOUSERSITE="1", PYTHONUTF8="1",
