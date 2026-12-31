@@ -72,3 +72,17 @@ class ReviewTests(unittest.TestCase):
         path.write_bytes(b"{")
         self.analyze()
         self.assertEqual(run.call_count, 4)
+
+    @patch("server.edit_review.subprocess.run")
+    def test_opening_report_never_runs_model(self, run):
+        def saved():
+            return review(self.root, self.audio, "dog", dict(version_id=1, word_timings=[{}]), cache_only=True)
+
+        self.assertIsNone(saved())
+        run.assert_not_called()
+        run.return_value.stdout = b"[]"
+        self.analyze()
+        self.assertEqual(saved(), [])
+        self.audio.write_bytes(b"changed")
+        self.assertIsNone(saved())
+        run.assert_called_once()

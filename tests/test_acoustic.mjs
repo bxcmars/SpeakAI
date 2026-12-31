@@ -42,7 +42,7 @@ async function showReport(t, attempt = {}) {
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     if (url.endsWith('/r003')) return Response.json(attempt.r003 || {status:'idle', engine:'R003.9'});
     assert.equal(url, '/api/attempts/current/edit-review');
-    assert.equal(options.method, 'POST');
+    if (options.method !== 'POST') return Response.json({items:attempt.saved ?? null});
     if (attempt.failed) throw new Error('offline');
     return Response.json({items:attempt.extra || []});
   });
@@ -109,7 +109,7 @@ test('practice advice compares displayed scores and accounts for limited evidenc
   assert.match(practiceAdvice([], {}, 'read'), /「read」/);
 });
 
-test('automatic review matches exact offsets and uses only HuPER even with older R003 cues', async t => {
+test('manual review matches exact offsets and uses only HuPER even with older R003 cues', async t => {
   const coach = t.mock.fn();
   const cue = {start:4,end:10,seconds:[1,2]};
   const word = {start:4,end:10,text:'thinks'};
@@ -118,7 +118,11 @@ test('automatic review matches exact offsets and uses only HuPER even with older
     r003:{status:'ready',engine:'R003.9',reference_score:87,replay:[{word:'old',seconds:[1,2]}]},
     extra:[cue, {start:6,end:10,seconds:[1,2]}, {...cue,seconds:[2,1]}],
   });
-  assert.deepEqual(fetch.mock.calls.map(c=>c.arguments[0]).sort(),
+  assert.ok(fetch.mock.calls.every(c => c.arguments[1].method !== 'POST'));
+  assert.equal(panel.children[0].children.at(-1).textContent, '分析发音');
+  await panel.children[0].onclick();
+  assert.equal(fetch.mock.calls.at(-1).arguments[1].method, 'POST');
+  assert.deepEqual(fetch.mock.calls.slice(0,2).map(c=>c.arguments[0]).sort(),
     ['/api/attempts/current/edit-review','/api/attempts/current/r003']);
   assert.equal(panel.children[1].children[0].textContent, 'thinks');
   assert.deepEqual(coach.mock.calls[0].arguments[1], {word, cue});
@@ -126,12 +130,13 @@ test('automatic review matches exact offsets and uses only HuPER even with older
 });
 
 for (const [options, message, requests] of [
-  [{}, /没有足够证据/, 2],
-  [{failed:true}, /暂不可用/, 2],
+  [{saved:[]}, /没有足够证据/, 2],
+  [{failed:true}, /暂不可用/, 3],
   [{duration_seconds:91}, /90 秒/, 1],
 ]) {
   test('no legacy fallback ' + JSON.stringify(options), async t => {
     const panel = await showReport(t, {correction:true,...options});
+    if (options.failed) await panel.children[0].onclick();
     assert.match(notes(panel),message);
     assert.equal(fetch.mock.calls.length,requests);
   });
@@ -144,10 +149,10 @@ test('reopening the same report reuses only its own cues', async t => {
   assert.equal(panel.children[1].children[0].textContent,'dog');
 });
 
-test('closed reports skip queued analysis', async t => {
+test('closed reports do not post analysis', async t => {
   await showReport(t, {duration_seconds:91});
   const panel = acousticPanel({attempt_id:'current'});
   panel.close();
   await setImmediate();
-  assert.ok(fetch.mock.calls.every(c => c.arguments[0].endsWith('/r003')));
+  assert.ok(fetch.mock.calls.every(c => c.arguments[1].method !== 'POST'));
 });

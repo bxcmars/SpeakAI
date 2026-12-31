@@ -23,6 +23,7 @@ export const getAttempt = id => request(attemptPath(id));
 export const getRetries = id => request(attemptPath(id) + '/retries');
 export const deleteArticle = id => request(articlePath(id), { method: 'DELETE' });
 export const restoreArticle = id => request(articlePath(id) + '/restore', { method: 'POST' });
+export const savedReview = (id, signal) => request(attemptPath(id) + '/edit-review', { signal, cache: 'no-store' });
 export const editReview = (id, signal) => request(attemptPath(id) + '/edit-review', { method: 'POST', signal });
 
 export function getInsights(id, version, signal, firstId) {

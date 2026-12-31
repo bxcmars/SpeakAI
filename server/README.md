@@ -273,8 +273,8 @@ python -B tests/verify_pause_feedback.py $shell $edge
 
 ## 发音纠正（HuPER 多路径复听）
 
-打开报告后自动分析，独立于 R003 评分，仅推荐最多三个回听位置，不写入报告或成绩。支持不超过 90 秒、200 词且已有词级时间的录音。缺音可能误报，不能据此认定读错。
+打开报告只读取已保存的结果，点击“分析发音”才启动分析，独立于 R003 评分，仅推荐最多三个回听位置，不写入报告或成绩。支持不超过 90 秒、200 词且已有词级时间的录音。缺音可能误报，不能据此认定读错。
 
 本机需准备 CUDA、`local/cache/E032/venv/Scripts/python.exe`（含 PyTorch、Transformers、NumPy、Numba）、`local/acoustic-research/HuPER-20261224/huper_recognizer`（[HuPER Recognizer](https://huggingface.co/huper29/huper_recognizer)）和 `local/models/pronunciation/mfa/english_us_arpa.dict`。权重和词典的 SHA-256 见 `server/edit_worker.py`。仅离线加载，缺少依赖时原有评分仍可用。
 
-成功分析后在每条录音的 `reading.wav` 旁保存 `huper.json`，包括没有候选的结果。刷新、重新打开报告或重启后复用。录音、原文版本、选段、模型资源或分析程序变化时重新分析。失败不写入缓存，旧录音第一次打开时生成。
+成功分析后在每条录音的 `reading.wav` 旁保存 `huper.json`，包括没有候选的结果。刷新、重新打开报告或重启后复用。录音、原文版本、选段、模型资源或分析程序变化后需再次点击分析。失败不写入缓存，旧录音首次点击分析时生成。
