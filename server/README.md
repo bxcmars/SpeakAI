@@ -271,8 +271,8 @@ python -B tests/verify_pause_feedback.py $shell $edge
 
 基线 12a8a6ef9c6cdb1e8f33875b4b94f904f44aa9e9。Windows 本机 GPU 环境，node --test tests/test*.mjs 通过 30 项，SpeakAI Python -B -m unittest discover -s tests 分别加 -p test_*api.py 和 -p test_r003.py 通过 27 和 2 项。隔离数据库用测试转写器和真实评分器上传 SpeechOcean762 000030012（88.91，直接调用约 43 秒）及 natural/210.wav（88.01，69/69 词，约 28 秒）。POST /api/attempts/{id}/r003?official=false、true，GET 复读，再 POST false，确认参考分保持、正式分随开关保存和清除。待复核本人录音、安卓真机新开关及同学电脑部署。
 
-## 多路径复听（实验）
+## 发音纠正（HuPER 多路径复听）
 
-在发音纠正区手动启动，仅推荐最多三个回听位置，不写入报告或成绩。支持不超过 90 秒、200 词且已有词级时间的录音。缺音可能误报，不能据此认定读错。
+打开报告后自动分析，独立于 R003 评分，仅推荐最多三个回听位置，不写入报告或成绩。支持不超过 90 秒、200 词且已有词级时间的录音。缺音可能误报，不能据此认定读错。
 
 本机需准备 CUDA、`local/cache/E032/venv/Scripts/python.exe`（含 PyTorch、Transformers、NumPy、Numba）、`local/acoustic-research/HuPER-20261224/huper_recognizer`（[HuPER Recognizer](https://huggingface.co/huper29/huper_recognizer)）和 `local/models/pronunciation/mfa/english_us_arpa.dict`。权重和词典的 SHA-256 见 `server/edit_worker.py`。仅离线加载，缺少依赖时原有评分仍可用。

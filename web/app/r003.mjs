@@ -34,7 +34,7 @@ export function practiceAdvice(axes, data, word) {
   return scope + summary + (low === 'accuracy' && review ? review : exercises[low]);
 }
 
-export function scorePanel(id, signal, chart, correction, onEvidence) {
+export function scorePanel(id, signal, chart) {
   const box = el('div', 'r003');
   const bar = el('div', 'r003-bar');
   const toggle = el('input');
@@ -83,24 +83,20 @@ export function scorePanel(id, signal, chart, correction, onEvidence) {
       }
       output.append(row);
     }
-    const word = onEvidence?.(data.replay);
-    status.textContent = practiceAdvice(axes, data, word);
+    status.textContent = practiceAdvice(axes, data);
     tip.textContent = explanation + ' ' + data.engine +
       (data.coverage ? ' · 声学覆盖 ' + data.coverage.join(' / ') + ' 词' : ' · 短句') +
       (saved ? ' · 已计入历史成绩' : ' · 参考分不计入历史成绩');
   }
 
   async function load(official) {
-    if (!ready) correction?.replaceChildren(el('p', 'muted', '正在读取发音证据…'));
     toggle.disabled = true;
     run.hidden = true;
     status.textContent = official == null ? '正在读取本轮评分…' : ready ? '正在保存…' : '正在本机评测，长文需要更多时间…';
     let waiting = false;
-    let idle = false;
     try {
       const data = await r003Score(id, official, signal);
       if (signal.aborted) return;
-      idle = data.status === 'idle';
       if (data.status === 'busy') {
         waiting = true;
         status.textContent = '本机评测中，正在等待读取本轮结果…';
@@ -111,10 +107,6 @@ export function scorePanel(id, signal, chart, correction, onEvidence) {
     } catch {
       status.textContent = '无法读取评分状态，请刷新后重试。';
     } finally {
-      if (!ready && !waiting) correction?.replaceChildren(el('p', 'muted',
-        idle
-          ? '点击上方按钮，分析本轮需要练习的单词。'
-          : '本轮证据不足，暂时无法定位需要练习的词。'));
       toggle.checked = saved;
       toggle.disabled = waiting;
       run.hidden = ready || waiting;

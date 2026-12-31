@@ -19,3 +19,11 @@ class ReviewTests(unittest.TestCase):
     def test_missing_alignment(self, run):
         self.assertEqual(review(Path("."), Path("a.wav"), "dog", {}), [])
         run.assert_not_called()
+
+    @patch("server.edit_review._busy")
+    def test_contention_waits_without_releasing_another_job(self, busy):
+        busy.acquire.return_value = False
+        with self.assertRaisesRegex(RuntimeError, "busy"):
+            review(Path("."), Path("a.wav"), "dog", dict(word_timings=[{}]))
+        busy.acquire.assert_called_once_with(timeout=125)
+        busy.release.assert_not_called()

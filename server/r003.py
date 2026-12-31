@@ -97,15 +97,13 @@ def predict(root, audio, text, engine, version, *, review=None):
         if raw.get("model") != "speakai-en-" + SHORT or raw.get("state") != "research_only":
             return {"status": "withheld", "reason": raw.get("reason")}
         score = raw["research_score"]
-        details = {"replay": replay_cues(raw["word_evidence"])}
+        details = {}
     else:
         data = raw["estimate"]
         if data["version"] != PASSAGE or data["state"] != "estimated_research_only":
             return {"status": "withheld", "reason": data["state"]}
         score = data["experimental_estimate"]
-        details = {"replay": passage_replay(lab, sha256(audio.read_bytes()).hexdigest(), text,
-                                            version, raw.get("receipt")),
-                   "coverage": [data["scope"]["modeled"], data["scope"]["reference"]],
+        details = {"coverage": [data["scope"]["modeled"], data["scope"]["reference"]],
                    "warnings": data["warnings"], "params": data["params_sha256"],
                    "dimensions": {k: data["dimensions"][k] for k in
                                   ("accuracy", "completion", "fluency", "prosody")}}
@@ -154,9 +152,6 @@ def assessment(root, audio, report, body, official=None, *, history=False, revie
             saved = meta | result | {"key": key}
             if not valid_receipt(saved, engine):
                 return meta | {"status": "withheld"}
-        if not history and engine == PASSAGE and "replay" not in saved:
-            saved["replay"] = passage_replay(root / "acoustic-research/R003",
-                                             sha256(audio_bytes).hexdigest(), text, report["version_id"])
         if official is not None:
             saved["official_score"] = saved["reference_score"] if official else None
             temp = path.with_suffix(".tmp")

@@ -28,7 +28,7 @@ class Element extends EventTarget {
 
 
 
-async function showReport(t, result, attempt = {}) {
+async function showReport(t, attempt = {}) {
   const previousDocument = globalThis.document;
   globalThis.document = {
     createElement: tag => new Element(tag),
@@ -41,14 +41,12 @@ async function showReport(t, result, attempt = {}) {
   });
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     if (url.endsWith('/r003')) return Response.json(attempt.r003 || {status:'idle', engine:'R003.9'});
-    if (url.endsWith('/edit-review')) return Response.json({items:attempt.extra});
-    assert.equal(url, '/api/attempts/current/pronunciation');
-    if (attempt.uncached && options.method !== 'POST') return Response.json({status:'not_analyzed'});
-    return new Response(JSON.stringify({
-      status: 'evidence', phones: [], scores: null, score_status: 'unavailable', ...result,
-    }));
+    assert.equal(url, '/api/attempts/current/edit-review');
+    assert.equal(options.method, 'POST');
+    if (attempt.failed) throw new Error('offline');
+    return Response.json({items:attempt.extra || []});
   });
-  const panel = acousticPanel({ attempt_id: 'current', scope: 'sentence', ...attempt }, {words:attempt.words});
+  const panel = acousticPanel({ attempt_id: 'current', scope: 'sentence', ...attempt }, {words:attempt.words, coach:attempt.coach, reviewCache:attempt.cache});
   t.after(panel.close);
   assert.ok(panel.section.children.some(c => c.className === 'r003'));
   assert.ok(!panel.section.children.some(c => c.className === 'pronunciada-reference'));
@@ -62,44 +60,6 @@ async function showReport(t, result, attempt = {}) {
 const chart = report => report.children.find(child => child.classList.has('radar-chart'));
 const chartLabels = graph => graph.children.filter(node => node.tagName === 'text').map(node => node.textContent);
 const notes = report => report.children.filter(node => node.tagName === 'p').map(node => node.textContent).join(' ');
-
-const cue = {word:'read',seconds:[1,2]};
-const attempt = {correction:true, words:[{text:'read',start:0,end:4}],
-  r003:{status:'ready', engine:'R003.9', reference_score:85, replay:[cue]}};
-const phone = {start_offset:0,end_offset:4,quality:'candidate',expected_phone:'R',observed_phone:'L',
-  start_seconds:1.1,end_seconds:1.3,audio_url:'/phone'};
-
-test('automatic analysis combines only supported contrasts into one word', async t => {
-  const panel = await showReport(t, {phones:[phone,phone,{...phone,expected_phone:'L'}]}, {...attempt,uncached:true});
-  assert.equal(globalThis.fetch.mock.calls.length,3);
-  assert.equal(globalThis.fetch.mock.calls.at(-1).arguments[1].method,'POST');
-  assert.equal(panel.children.length,1);
-  assert.equal(panel.children[0].children[0].textContent,'read');
-  assert.equal(panel.children[0].children.length,2);
-  assert.match(notes(panel.children[0]),/舌身向后收/);
-});
-
-for (const change of [{observed_phone:'R'},{start_offset:5},{start_seconds:3,end_seconds:4},
-    {audio_url:null},{quality:'uncertain'},{expected_phone:'unknown'}]) {
-  test('hide unsupported diagnoses ' + JSON.stringify(change), async t => {
-    const panel = await showReport(t,{phones:[{...phone,...change}]},attempt);
-    assert.match(notes(panel),/证据不足/);
-    assert.equal(globalThis.fetch.mock.calls.length,2);
-  });
-}
-
-test('no suggested replay differs from unavailable evidence', async t => {
-  const r003 = {status:'ready', engine:'R003.9', reference_score:83, replay:[]};
-  const panel = await showReport(t, {}, {correction:true, r003});
-  assert.match(notes(panel), /没有需要重点练习/);
-  assert.equal(globalThis.fetch.mock.calls.length,1);
-});
-
-test('legacy score without evidence does not imply all words are correct', async t => {
-  const r003 = {status:'ready', engine:'R003.44', reference_score:83};
-  const panel = await showReport(t, {}, {correction:true, r003});
-  assert.match(notes(panel), /缺少.*发音证据/);
-});
 
 test('R003 starts off, explains evidence gaps and toggles only this recording', async t => {
   const previous = globalThis.document;
@@ -128,7 +88,7 @@ test('R003 starts off, explains evidence gaps and toggles only this recording', 
 
 for (const official of [true, false]) {
   test('R003 four-axis radar requires opt-in, official=' + official, async t => {
-    const output = await showReport(t, {}, {scope:'article', r003:{
+    const output = await showReport(t, {scope:'article', r003:{
       engine:'R003.44', status:'ready', reference_score:81, official_score:official ? 81 : null,
       dimensions:{accuracy:80, completion:99, fluency:76, prosody:82},
     }});
@@ -149,15 +109,45 @@ test('practice advice compares displayed scores and accounts for limited evidenc
   assert.match(practiceAdvice([], {}, 'read'), /「read」/);
 });
 
-test('multipath replay runs only on request and matches exact word offsets', async t => {
-  const panel = await showReport(t, {}, {
-    words:[{start:4,end:10,text:'thinks'}],
-    extra:[{start:4,end:10,seconds:[1,2]}, {start:6,end:10,seconds:[1,2]}],
+test('automatic review matches exact offsets and uses only HuPER even with older R003 cues', async t => {
+  const coach = t.mock.fn();
+  const cue = {start:4,end:10,seconds:[1,2]};
+  const word = {start:4,end:10,text:'thinks'};
+  const panel = await showReport(t, {
+    correction:true, coach, words:[word],
+    r003:{status:'ready',engine:'R003.9',reference_score:87,replay:[{word:'old',seconds:[1,2]}]},
+    extra:[cue, {start:6,end:10,seconds:[1,2]}, {...cue,seconds:[2,1]}],
   });
-  const [button,,output] = panel.children.at(-1).children;
-  assert.ok(!fetch.mock.calls.some(c => c.arguments[0].endsWith('/edit-review')));
-  await button.onclick();
-  assert.equal(button.hidden, true);
-  assert.equal(output.children.length, 1);
-  assert.equal(output.children[0].children[0].textContent, 'thinks');
+  assert.deepEqual(fetch.mock.calls.map(c=>c.arguments[0]).sort(),
+    ['/api/attempts/current/edit-review','/api/attempts/current/r003']);
+  assert.equal(panel.children[1].children[0].textContent, 'thinks');
+  assert.deepEqual(coach.mock.calls[0].arguments[1], {word, cue});
+  assert.equal(coach.mock.calls.length, 1);
+});
+
+for (const [options, message, requests] of [
+  [{}, /没有足够证据/, 2],
+  [{failed:true}, /暂不可用/, 2],
+  [{duration_seconds:91}, /90 秒/, 1],
+]) {
+  test('no legacy fallback ' + JSON.stringify(options), async t => {
+    const panel = await showReport(t, {correction:true,...options});
+    assert.match(notes(panel),message);
+    assert.equal(fetch.mock.calls.length,requests);
+  });
+}
+
+test('reopening the same report reuses only its own cues', async t => {
+  const cache = new Map([['current', {items:[{start:0,end:3,seconds:[1,2]}]}]]);
+  const panel = await showReport(t, {correction:true, cache, words:[{start:0,end:3,text:'dog'}]});
+  assert.equal(fetch.mock.calls.length,1);
+  assert.equal(panel.children[1].children[0].textContent,'dog');
+});
+
+test('closed reports skip queued analysis', async t => {
+  await showReport(t, {duration_seconds:91});
+  const panel = acousticPanel({attempt_id:'current'});
+  panel.close();
+  await setImmediate();
+  assert.ok(fetch.mock.calls.every(c => c.arguments[0].endsWith('/r003')));
 });
