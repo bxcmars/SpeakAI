@@ -329,6 +329,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
   const actions = [];
   let reportPlayer;
   let acoustic;
+  const reviewCache = new Map();
   let retryChoice;
   let clipQueue = [];
   let clipTarget;
@@ -1277,7 +1278,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       }
       findings.append(row);
     }
-    acoustic = acousticPanel(activeReport, { words: demoWords, coach });
+    acoustic = acousticPanel(activeReport, { words: demoWords, coach, reviewCache });
     aside.append(acoustic.section);
     if (!article.deleted) aside.append(practice);
     aside.append(evidence);

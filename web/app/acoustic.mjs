@@ -1,6 +1,5 @@
 import { scorePanel } from './r003.mjs';
-import { editReview, analyzePronunciation, getPronunciation } from './api.mjs';
-import { phoneLesson, replayTarget } from './practice.mjs';
+import { editReview } from './api.mjs';
 import { el, panel } from './ui.mjs';
 
 const svgPart = (tag, attributes) => {
@@ -33,111 +32,51 @@ function abilityChart(metrics, names) {
   return graph;
 }
 
-function* replayWords(words, report, cues) {
-  for (const cue of cues) {
-    const interval = cue?.seconds;
-    if (!Array.isArray(interval) || interval.length !== 2 || !interval.every(Number.isFinite)
-        || interval[0] < 0 || interval[0] >= interval[1]) continue;
-    const word = replayTarget(words, report, cue);
-    if (word) yield {word, cue};
-  }
-}
+// Serialize GPU jobs. Skip closed reports before launch and ignore late replies.
+let pending = Promise.resolve();
 
-function correctionWords(targets, phones) {
-  const groups = new Map();
-  for (const {word, cue} of targets) {
-    const interval = cue.seconds;
-    for (const phone of phones) {
-      if (phone.start_offset !== word.start || phone.end_offset !== word.end ||
-          phone.quality !== 'candidate' || !phone.audio_url ||
-          !(phone.start_seconds >= 0 && phone.start_seconds < phone.end_seconds &&
-            phone.start_seconds < interval[1] && interval[0] < phone.end_seconds)) continue;
-      const target = phoneLesson(phone.expected_phone);
-      const heard = phoneLesson(phone.observed_phone);
-      if (!target || !heard || target.ipa === heard.ipa) continue;
-      if (!groups.has(word)) groups.set(word, {word, cue, tips:new Map()});
-      groups.get(word).tips.set(target.ipa, target.tip);
-    }
-  }
-  return [...groups.values()];
-}
-
-export function acousticPanel(report, {words = [], coach} = {}) {
+export function acousticPanel(report, {words = [], coach, reviewCache} = {}) {
   const section = panel('发音表现', 'volume');
   section.classList.add('acoustic-panel');
   const correction = el('div', 'r003-correction');
   correction.setAttribute('aria-live', 'polite');
   const lifecycle = new AbortController();
   const {signal} = lifecycle;
-  let analysis;
   const note = text => correction.replaceChildren(el('p', 'muted', text));
+  section.append(scorePanel(report.attempt_id, signal, abilityChart),
+    el('h3', 'correction-title', '发音纠正'), correction);
 
   async function analyze() {
-    const saved = await getPronunciation(report.attempt_id, signal);
-    if (signal.aborted || saved.status !== 'not_analyzed') return saved;
-    return analyzePronunciation(report.attempt_id, signal);
-  }
-
-  async function show(targets) {
-    if (!targets) return note('本轮缺少可定位的发音证据。');
-    if (!targets.length) return note('已分析的片段中没有需要重点练习的词。');
-    if (analysis) return;
-    note('正在核对建议复听的单词…');
+    if (signal.aborted) return;
     try {
-      analysis = analyze();
-      const result = await analysis;
+      const id = report.attempt_id;
+      const {items} = reviewCache?.get(id) ?? await editReview(id);
+      reviewCache?.set(id, {items});
       if (signal.aborted) return;
-      const groups = correctionWords(targets, result.phones ?? []);
-      if (!groups.length) return note('现有证据不足以给出具体的纠正建议。');
-      correction.replaceChildren();
-      for (const group of groups) {
-        const item = el('div', 'finding');
-        item.append(el('strong', '', group.word.text));
-        for (const [ipa, tip] of group.tips) item.append(el('p', '', '建议核对 /' + ipa + '/。' + tip));
-        coach?.(item, group);
-        correction.append(item);
-      }
-    } catch {
-      analysis = null;
-      if (!signal.aborted) note('本次发音分析未完成，请稍后重新打开报告。');
-    }
-  }
-  function onEvidence(cues) {
-    const targets = Array.isArray(cues) ? [...replayWords(words, report, cues)] : null;
-    show(cues?.length && !targets?.length ? null : targets);
-    return targets?.[0]?.word.text;
-  }
-  const extra = el('div', 'r003-correction');
-  const trigger = el('button', 'button secondary slim', '多路径复听（实验）');
-  trigger.type = 'button';
-  const output = el('div', 'r003-correction');
-  output.setAttribute('aria-live', 'polite');
-  trigger.onclick = async () => {
-    trigger.disabled = true;
-    output.replaceChildren(el('p', 'muted', '正在本机分析，首次加载可能需要一分钟…'));
-    try {
-      const {items} = await editReview(report.attempt_id, signal);
-      if (signal.aborted) return;
-      output.replaceChildren();
+      const findings = [];
       for (const cue of items) {
         const word = words.find(w => w.start === cue.start && w.end === cue.end);
-        if (!word) continue;
+        const interval = cue.seconds;
+        if (!word || !Array.isArray(interval) || interval.length !== 2 ||
+            !interval.every(Number.isFinite) || interval[0] < 0 || interval[0] >= interval[1]) continue;
         const item = el('div', 'finding');
         item.append(el('strong', '', word.text));
         coach?.(item, {word, cue});
-        output.append(item);
+        findings.push(item);
       }
-      if (!output.children.length) output.append(el('p', 'muted', '没有可定位的复听片段。'));
-      trigger.hidden = true;
-    } catch (error) {
-      if (signal.aborted) return;
-      output.replaceChildren(el('p', 'muted', report.duration_seconds > 90
-        ? '实验复听仅支持 90 秒以内的录音。' : '多路径复听暂不可用，原有分析仍可使用。'));
-      trigger.disabled = false;
+      if (!findings.length) return note('本次没有足够证据推荐复听片段。');
+      correction.replaceChildren(el('p', 'muted', '以下词的发音可能与示范有差异，请结合上下文回听核对。'), ...findings);
+    } catch {
+      if (!signal.aborted) note('本机发音分析暂不可用，请稍后重新打开报告。');
     }
-  };
-  extra.append(trigger, el('p', 'muted', '最多推荐 3 个词。缺音误报较多，请对照原声核听，不计入成绩。'), output);
-  section.append(scorePanel(report.attempt_id, signal, abilityChart, correction, onEvidence),
-    el('h3', 'correction-title', '发音纠正'), correction, extra);
+  }
+
+  if (report.duration_seconds > 90 || words.filter(w =>
+      w.start >= (report.start_offset ?? 0) && w.end <= (report.end_offset ?? Infinity)).length > 200) {
+    note('发音纠正支持 90 秒、200 词以内的录音，请选段朗读。');
+  } else {
+    note('正在本机分析发音…');
+    pending = pending.then(analyze);
+  }
   return { section, close: () => lifecycle.abort() };
 }
