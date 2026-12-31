@@ -577,8 +577,9 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
             return {"status": "not_analyzed", "phones": [], "scores": None}
         return _current_pronunciation(report, json.loads(raw))
 
+    @api.get("/api/attempts/{attempt_id}/edit-review")
     @api.post("/api/attempts/{attempt_id}/edit-review")
-    def edit_review(attempt_id: str, store: Store) -> dict:
+    def edit_review(attempt_id: str, store: Store, request: Request) -> dict:
         from .edit_review import review
 
         report = get_attempt(attempt_id, store)
@@ -589,7 +590,8 @@ def create_app(database_path: Path, *, local_directory: Path = _DEFAULT_LOCAL_DI
         if report.get("duration_seconds", 0) > 90:
             raise HTTPException(422, "实验复听仅支持 90 秒以内的录音。")
         try:
-            return {"items": review(local_directory, audio, article["body"], report)}
+            return {"items": review(local_directory, audio, article["body"], report,
+                                    cache_only=request.method == "GET")}
         except Exception as error:
             _LOGGER.exception("Experimental edit review unavailable")
             raise HTTPException(503, "多路径复听暂不可用。") from error

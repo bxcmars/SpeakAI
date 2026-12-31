@@ -52,7 +52,7 @@ def _cached(path, key, length):
     return None
 
 
-def review(local, audio, text, report):
+def review(local, audio, text, report, *, cache_only=False):
     start = report.get("start_offset") or 0
     end = report.get("end_offset") if report.get("end_offset") is not None else len(text)
     if not 0 <= start < end <= len(text) or not report.get("word_timings"):
@@ -60,6 +60,8 @@ def review(local, audio, text, report):
     key = _key(local, audio, text, report.get("version_id"), start, end)
     path = audio.with_name("huper.json")
     items = _cached(path, key, end - start)
+    if items is None and cache_only:
+        return None
     if items is None:
         items = _analyze(local, audio, text[start:end], path, key)
     return [dict(item, start=item["start"] + start, end=item["end"] + start) for item in items]

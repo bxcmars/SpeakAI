@@ -57,7 +57,7 @@ export function scorePanel(id, signal, chart) {
   const output = el('div', 'r003-output');
   const status = el('p', 'muted');
   status.setAttribute('role', 'status');
-  const run = button('获取学习参考分与发音建议', 'volume', 'button secondary slim');
+  const run = button('获取学习参考分', 'volume', 'button secondary slim');
   box.append(bar, output, status, run);
   let saved = false;
   let ready = false;

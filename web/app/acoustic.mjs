@@ -1,6 +1,6 @@
 import { scorePanel } from './r003.mjs';
-import { editReview } from './api.mjs';
-import { el, panel } from './ui.mjs';
+import { editReview, savedReview } from './api.mjs';
+import { button, el, panel } from './ui.mjs';
 
 const svgPart = (tag, attributes) => {
   const item = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -32,9 +32,6 @@ function abilityChart(metrics, names) {
   return graph;
 }
 
-// Serialize GPU jobs. Skip closed reports before launch and ignore late replies.
-let pending = Promise.resolve();
-
 export function acousticPanel(report, {words = [], coach, reviewCache} = {}) {
   const section = panel('发音表现', 'volume');
   section.classList.add('acoustic-panel');
@@ -46,11 +43,26 @@ export function acousticPanel(report, {words = [], coach, reviewCache} = {}) {
   section.append(scorePanel(report.attempt_id, signal, abilityChart),
     el('h3', 'correction-title', '发音纠正'), correction);
 
-  async function analyze() {
+  function prompt(message) {
+    const run = button('分析发音', 'volume', 'button secondary slim');
+    run.onclick = () => {
+      run.disabled = true;
+      note('正在本机分析发音…');
+      return load(true);
+    };
+    correction.replaceChildren(...(message ? [el('p', 'muted', message)] : []), run);
+  }
+
+  async function load(analyze) {
     if (signal.aborted) return;
     try {
       const id = report.attempt_id;
-      const {items} = reviewCache?.get(id) ?? await editReview(id);
+      const {items} = reviewCache?.get(id) ??
+        await (analyze ? editReview(id, signal) : savedReview(id, signal));
+      if (items === null) {
+        if (!signal.aborted) prompt();
+        return;
+      }
       reviewCache?.set(id, {items});
       if (signal.aborted) return;
       const findings = [];
@@ -67,7 +79,7 @@ export function acousticPanel(report, {words = [], coach, reviewCache} = {}) {
       if (!findings.length) return note('本次没有足够证据推荐复听片段。');
       correction.replaceChildren(el('p', 'muted', '以下词的发音可能与示范有差异，请结合上下文回听核对。'), ...findings);
     } catch {
-      if (!signal.aborted) note('本机发音分析暂不可用，请稍后重新打开报告。');
+      if (!signal.aborted) prompt('本机发音分析暂不可用，请稍后重试。');
     }
   }
 
@@ -75,8 +87,8 @@ export function acousticPanel(report, {words = [], coach, reviewCache} = {}) {
       w.start >= (report.start_offset ?? 0) && w.end <= (report.end_offset ?? Infinity)).length > 200) {
     note('发音纠正支持 90 秒、200 词以内的录音，请选段朗读。');
   } else {
-    note('正在本机分析发音…');
-    pending = pending.then(analyze);
+    note('正在读取已保存的结果…');
+    load(false);
   }
   return { section, close: () => lifecycle.abort() };
 }

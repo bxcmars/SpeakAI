@@ -46,7 +46,7 @@ SpeakAI 是面向英语学习者的本地文章朗读教练。学生导入自己
 
 正式网页已接通文章库、朗读训练、学习记录和示范音逐词高亮。本机 Windows 已实际断开外网，使用 R02、R08 作为 Edge 模拟麦克风输入跑通一轮新练习，并在断网期间重启、核对两轮回放。正式页的实体麦克风与同学电脑部署仍待复现。[正式网页运行说明](server/README.md#正式网页) · [前端验收](design-qa.md)
 
-朗读报告使用 R003 按需评分。发音纠正自动使用 HuPER Recognizer 多路径对齐，仅提示疑似片段供复听。Pronunciada 只保留作独立实验对照，日常服务不加载模型、不提交评测，也不读取历史回执。[对照实验说明](server/README.md#pronunciada-独立实验) · [六条真人验收](experiments/pronunciation/pronunciada-acceptance/README.md) · [评分产品化审查](experiments/pronunciation/pronunciada-product-review.md)
+朗读报告使用 R003 按需评分。点击“分析发音”后，发音纠正使用 HuPER Recognizer 多路径对齐，仅提示疑似片段供复听。Pronunciada 只保留作独立实验对照，日常服务不加载模型、不提交评测，也不读取历史回执。[对照实验说明](server/README.md#pronunciada-独立实验) · [六条真人验收](experiments/pronunciation/pronunciada-acceptance/README.md) · [评分产品化审查](experiments/pronunciation/pronunciada-product-review.md)
 
 遇到转写和音素时间不一致的提示，在「待改进内容」回听上下文，再打开同一句重读报告中的「首读」和「重读」。重读转写匹配只说明识别结果，不能凭此判断发音改善。R003 正式评分默认关闭，独立验证和人工审查仍有缺口。[漏词复查、独立说话者与长文实测](experiments/pronunciation/pronunciada-reading-review.md)
 
