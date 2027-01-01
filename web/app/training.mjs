@@ -1,5 +1,5 @@
 import { lastDemo } from './activity.mjs';
-import { matches, reviewNote } from './integrity.mjs';
+import { matches, reviewNote, reviewSummary } from './integrity.mjs';
 import { reviewIntegrity, demoUrl, getArticle, getAttempt, getDemoTrack, getRetries, listArticles, wordDemoUrl } from './api.mjs';
 import { reviewControl } from './coach.mjs';
 import { listeningRanges, retrySummary } from './practice.mjs';
@@ -1083,7 +1083,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     for (const [label, value] of [
       ['录音时长', Number.isFinite(activeReport.duration_seconds) ? activeReport.duration_seconds.toFixed(1) + ' 秒' : '—'],
       ['识别词数', activeReport.recognized_words?.length ?? '—'],
-      ['原始提示', activeReport.findings?.length ?? '—'],
+      ['疑似读错', activeReport.findings?.length ?? '—'],
     ]) {
       const metric = el('div');
       metric.append(el('strong', '', value), el('span', '', label));
@@ -1145,9 +1145,6 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     checkStatus.setAttribute('role', 'status');
     const checks = new Map();
     findings.append(checkStatus);
-    if (!activeReport.findings?.length) findings.append(el('p', 'muted', '本次转写没有标出疑似朗读问题。'));
-    else findings.append(el('p', 'muted', '漏读、替换、增读、重复均为转写提示，请回听核对，不计入发音分。'));
-
     const report = activeReport;
     const reviewCount = el('p', 'review-note');
     function updateReviewCount() {
@@ -1202,14 +1199,14 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
       pending = true;
       reviewRequest = new AbortController();
       const {signal} = reviewRequest;
-      checkStatus.textContent = '正在用 R003 复核转写，可先回听原声…';
+      checkStatus.textContent = '正在检查朗读是否完整，可先回听原声…';
       try {
         const result = await reviewIntegrity(report.attempt_id, signal);
         if (signal.aborted) return;
         if (result.status !== 'reviewed') {
           checkStatus.textContent = result.status === 'busy'
             ? '本机正在评测，请稍后重新展开复核。'
-            : 'R003 暂无可用证据，本轮仅显示转写提示。';
+            : '暂时无法核对原声，本次仅提供转写结果。';
           return;
         }
         evidence.ontoggle = null;
@@ -1220,8 +1217,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
           if (event) used.add(event);
           note.textContent = reviewNote(finding, event, anchors);
         }
-        checkStatus.textContent = 'ASR 与 R003 已复核 · ' + anchors.length + ' 个词有声学定位，' +
-          events.length + ' 处 R003 内容提示。';
+        checkStatus.textContent = reviewSummary(report.findings, events);
         for (const event of events) {
           if (used.has(event)) continue;
           const [a,b] = event.seconds;

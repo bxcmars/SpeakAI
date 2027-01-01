@@ -26,3 +26,9 @@ export function reviewNote(finding, event, anchors) {
   }
   return '仅有原转写提示，R003 证据不足，请回听核对。';
 }
+
+export function reviewSummary(findings, events) {
+  return findings?.length || events.length
+    ? '有些地方可能和原文不一致，请回听下方片段核对，这些提示不影响发音分。'
+    : '本次朗读未发现漏读、读错词、多读或重复。';
+}
