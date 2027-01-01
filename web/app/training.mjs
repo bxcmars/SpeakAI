@@ -1083,7 +1083,7 @@ export async function showTraining(root, { route, openEditor, navigate, replaceR
     for (const [label, value] of [
       ['录音时长', Number.isFinite(activeReport.duration_seconds) ? activeReport.duration_seconds.toFixed(1) + ' 秒' : '—'],
       ['识别词数', activeReport.recognized_words?.length ?? '—'],
-      ['原始提示', activeReport.findings?.length ?? '—'],
+      ['疑似读错', activeReport.findings?.length ?? '—'],
     ]) {
       const metric = el('div');
       metric.append(el('strong', '', value), el('span', '', label));
